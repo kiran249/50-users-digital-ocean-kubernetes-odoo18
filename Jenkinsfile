@@ -19,7 +19,7 @@ pipeline {
         choice(
             name: 'ACTION',
             choices: ['INSTALL', 'UPGRADE'],
-            description: 'INSTALL new modules or UPGRADE existing modules'
+            description: 'INSTALL or UPGRADE Odoo modules'
         )
     }
 
@@ -45,9 +45,9 @@ pipeline {
 
     stages {
 
-        // --------------------------------------------------
-        // 1. CHECKOUT
-        // --------------------------------------------------
+        // ==================================================
+        // 1. CHECKOUT GITHUB
+        // ==================================================
 
         stage('Checkout GitHub') {
             steps {
@@ -64,9 +64,9 @@ pipeline {
             }
         }
 
-        // --------------------------------------------------
-        // 2. VALIDATE PARAMETERS
-        // --------------------------------------------------
+        // ==================================================
+        // 2. VALIDATE MODULES
+        // ==================================================
 
         stage('Validate Modules') {
             steps {
@@ -94,9 +94,9 @@ pipeline {
             }
         }
 
-        // --------------------------------------------------
+        // ==================================================
         // 3. CHECK WINDOWS ENVIRONMENT
-        // --------------------------------------------------
+        // ==================================================
 
         stage('Check Environment') {
             steps {
@@ -131,9 +131,9 @@ pipeline {
             }
         }
 
-        // --------------------------------------------------
+        // ==================================================
         // 4. BUILD DOCKER IMAGE
-        // --------------------------------------------------
+        // ==================================================
 
         stage('Build Docker Image') {
             steps {
@@ -150,7 +150,7 @@ pipeline {
                     }
 
                     if (!(Test-Path $dockerfile)) {
-                        throw "Dockerfile not found in repository root or docker folder"
+                        throw "Dockerfile not found in root or docker folder"
                     }
 
                     Write-Host "Dockerfile: $dockerfile"
@@ -165,12 +165,11 @@ pipeline {
 
                     $docker = (Get-Command docker.exe -ErrorAction Stop).Source
 
-                    # Quote arguments to handle Windows paths containing spaces.
                     $argumentLine = 'build --progress=plain -t "' +
                         $env:IMAGE_FULL + '" -f "' +
                         $dockerfile + '" "' + $root + '"'
 
-                    Write-Host "Starting Docker build..."
+                    Write-Host "Starting Docker build"
 
                     $process = Start-Process `
                         -FilePath $docker `
@@ -190,7 +189,7 @@ pipeline {
                     }
 
                     if (Test-Path $stderrFile) {
-                        Write-Host "========== DOCKER BUILD PROGRESS / ERRORS =========="
+                        Write-Host "========== DOCKER BUILD PROGRESS =========="
                         Get-Content $stderrFile | ForEach-Object {
                             Write-Host $_
                         }
@@ -200,22 +199,20 @@ pipeline {
                         throw "Docker build failed. Exit code: $($process.ExitCode)"
                     }
 
-                    Write-Host "Docker build completed successfully."
-
                     & docker.exe image inspect $env:IMAGE_FULL *> $null
 
                     if ($LASTEXITCODE -ne 0) {
                         throw "Docker image verification failed"
                     }
 
-                    Write-Host "Docker image verified successfully."
+                    Write-Host "Docker image built and verified successfully"
                 '''
             }
         }
 
-        // --------------------------------------------------
-        // 5. PUSH IMAGE TO DOCKER HUB
-        // --------------------------------------------------
+        // ==================================================
+        // 5. PUSH DOCKER HUB
+        // ==================================================
 
         stage('Push Docker Hub') {
             steps {
@@ -229,20 +226,57 @@ pipeline {
                     powershell '''
                         $ErrorActionPreference = "Stop"
 
-                        Write-Host "Logging into Docker Hub"
+                        $docker = (Get-Command docker.exe -ErrorAction Stop).Source
 
-                        $env:DOCKER_PASSWORD |
-                            & docker.exe login `
-                                -u $env:DOCKER_USER `
-                                --password-stdin
+                        Write-Host "Starting Docker Hub authentication"
 
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Docker Hub login failed"
+                        # Use .NET Process to provide the token through stdin.
+                        # The token is not included in the Docker command line.
+
+                        $psi = New-Object System.Diagnostics.ProcessStartInfo
+                        $psi.FileName = $docker
+                        $psi.Arguments = 'login -u "' + $env:DOCKER_USER + '" --password-stdin'
+                        $psi.UseShellExecute = $false
+                        $psi.CreateNoWindow = $true
+                        $psi.RedirectStandardInput = $true
+                        $psi.RedirectStandardOutput = $true
+                        $psi.RedirectStandardError = $true
+
+                        $loginProcess = New-Object System.Diagnostics.Process
+                        $loginProcess.StartInfo = $psi
+
+                        try {
+                            [void]$loginProcess.Start()
+
+                            $loginProcess.StandardInput.WriteLine($env:DOCKER_PASSWORD)
+                            $loginProcess.StandardInput.Close()
+
+                            $loginOutput = $loginProcess.StandardOutput.ReadToEnd()
+                            $loginError = $loginProcess.StandardError.ReadToEnd()
+
+                            $loginProcess.WaitForExit()
+
+                            if ($loginOutput) {
+                                Write-Host $loginOutput
+                            }
+
+                            if ($loginError) {
+                                Write-Host $loginError
+                            }
+
+                            if ($loginProcess.ExitCode -ne 0) {
+                                throw "Docker Hub authentication failed. Verify the Jenkins username and access token."
+                            }
+
+                            Write-Host "Docker Hub authentication successful"
+                        }
+                        finally {
+                            $loginProcess.Dispose()
                         }
 
-                        Write-Host "Docker Hub login successful"
-
-                        $docker = (Get-Command docker.exe -ErrorAction Stop).Source
+                        # ----------------------------------
+                        # Push image using redirected files
+                        # ----------------------------------
 
                         $stdoutFile = Join-Path $env:WORKSPACE "docker-push-output.log"
                         $stderrFile = Join-Path $env:WORKSPACE "docker-push-error.log"
@@ -254,47 +288,49 @@ pipeline {
 
                         Write-Host "Pushing image: $env:IMAGE_FULL"
 
-                        $process = Start-Process `
-                            -FilePath $docker `
-                            -ArgumentList $argumentLine `
-                            -WorkingDirectory $env:WORKSPACE `
-                            -NoNewWindow `
-                            -Wait `
-                            -PassThru `
-                            -RedirectStandardOutput $stdoutFile `
-                            -RedirectStandardError $stderrFile
+                        try {
+                            $pushProcess = Start-Process `
+                                -FilePath $docker `
+                                -ArgumentList $argumentLine `
+                                -WorkingDirectory $env:WORKSPACE `
+                                -NoNewWindow `
+                                -Wait `
+                                -PassThru `
+                                -RedirectStandardOutput $stdoutFile `
+                                -RedirectStandardError $stderrFile
 
-                        if (Test-Path $stdoutFile) {
-                            Get-Content $stdoutFile | ForEach-Object {
-                                Write-Host $_
+                            if (Test-Path $stdoutFile) {
+                                Get-Content $stdoutFile | ForEach-Object {
+                                    Write-Host $_
+                                }
                             }
-                        }
 
-                        if (Test-Path $stderrFile) {
-                            Get-Content $stderrFile | ForEach-Object {
-                                Write-Host $_
+                            if (Test-Path $stderrFile) {
+                                Get-Content $stderrFile | ForEach-Object {
+                                    Write-Host $_
+                                }
                             }
+
+                            if ($pushProcess.ExitCode -ne 0) {
+                                throw "Docker image push failed. Exit code: $($pushProcess.ExitCode)"
+                            }
+
+                            Write-Host "Docker image pushed successfully: $env:IMAGE_FULL"
                         }
+                        finally {
+                            & $docker logout | Out-Null
 
-                        if ($process.ExitCode -ne 0) {
-                            throw "Docker push failed. Exit code: $($process.ExitCode)"
-                        }
-
-                        Write-Host "Docker image pushed successfully"
-
-                        docker.exe logout
-
-                        if ($LASTEXITCODE -ne 0) {
-                            Write-Warning "Docker logout returned a non-zero exit code"
+                            Remove-Item $stdoutFile, $stderrFile `
+                                -Force -ErrorAction SilentlyContinue
                         }
                     '''
                 }
             }
         }
 
-        // --------------------------------------------------
+        // ==================================================
         // 6. DATABASE BACKUP AND MODULE DEPLOYMENT
-        // --------------------------------------------------
+        // ==================================================
 
         stage('Backup and Module Deployment') {
             steps {
@@ -310,10 +346,10 @@ pipeline {
                         $env:KUBECONFIG = $env:KUBECONFIG_FILE
 
                         # ----------------------------------
-                        # Helper: safely execute external EXE
+                        # External command helper
                         # ----------------------------------
 
-                        function ConvertTo-QuotedArgument {
+                        function Quote-Argument {
                             param([string]$Value)
 
                             return '"' + $Value.Replace('"', '\\"') + '"'
@@ -322,8 +358,7 @@ pipeline {
                         function Invoke-External {
                             param(
                                 [string]$Executable,
-                                [string[]]$Arguments,
-                                [string]$WorkingDirectory = $env:WORKSPACE
+                                [string[]]$Arguments
                             )
 
                             $stdoutFile = Join-Path $env:WORKSPACE "native-stdout.tmp"
@@ -334,7 +369,7 @@ pipeline {
 
                             $quotedArguments = @(
                                 $Arguments | ForEach-Object {
-                                    ConvertTo-QuotedArgument ([string]$_)
+                                    Quote-Argument ([string]$_)
                                 }
                             )
 
@@ -343,7 +378,7 @@ pipeline {
                             $process = Start-Process `
                                 -FilePath $Executable `
                                 -ArgumentList $argumentLine `
-                                -WorkingDirectory $WorkingDirectory `
+                                -WorkingDirectory $env:WORKSPACE `
                                 -NoNewWindow `
                                 -Wait `
                                 -PassThru `
@@ -380,6 +415,7 @@ pipeline {
                             param([string[]]$Arguments)
 
                             $kubectl = (Get-Command kubectl.exe -ErrorAction Stop).Source
+
                             $result = Invoke-External `
                                 -Executable $kubectl `
                                 -Arguments $Arguments
@@ -392,7 +428,7 @@ pipeline {
                         }
 
                         # ----------------------------------
-                        # Kubernetes connection
+                        # Kubernetes connectivity
                         # ----------------------------------
 
                         Write-Host "Checking Kubernetes connection"
@@ -405,7 +441,7 @@ pipeline {
                         ) | Out-Null
 
                         # ----------------------------------
-                        # Check PostgreSQL and Odoo
+                        # Check deployments
                         # ----------------------------------
 
                         Write-Host "Checking PostgreSQL deployment"
@@ -490,7 +526,7 @@ pipeline {
                         Write-Host "PostgreSQL pod: $pgPodName"
 
                         # ----------------------------------
-                        # Read PostgreSQL Secret
+                        # Read PostgreSQL username
                         # ----------------------------------
 
                         $secretJson = Invoke-Kubectl @(
@@ -502,7 +538,7 @@ pipeline {
                         $encodedUser = $secret.data.POSTGRES_USER
 
                         if (-not $encodedUser) {
-                            throw "POSTGRES_USER key missing from Secret $env:DB_SECRET"
+                            throw "POSTGRES_USER missing from Secret $env:DB_SECRET"
                         }
 
                         $dbUser = [Text.Encoding]::UTF8.GetString(
@@ -526,7 +562,7 @@ pipeline {
 
                         $dumpCommand = "pg_dump -U '$dbUser' -d '$env:DATABASE_NAME' -Fc -f '$remoteBackup'"
 
-                        Write-Host "Creating PostgreSQL backup"
+                        Write-Host "Creating PostgreSQL custom-format backup"
 
                         Invoke-Kubectl @(
                             "exec", "-n", $env:K8S_NAMESPACE,
@@ -548,10 +584,10 @@ pipeline {
                         $backupInfo = Get-Item $localBackup
 
                         if ($backupInfo.Length -lt 100) {
-                            throw "PostgreSQL backup file is unexpectedly small"
+                            throw "PostgreSQL backup is unexpectedly small"
                         }
 
-                        # Verify PostgreSQL custom-format header.
+                        # Verify PostgreSQL custom-format signature.
                         $stream = [System.IO.File]::OpenRead($localBackup)
 
                         try {
@@ -569,11 +605,11 @@ pipeline {
                         }
 
                         Write-Host "PostgreSQL backup verified"
-                        Write-Host "Backup file: $localBackup"
+                        Write-Host "Backup path: $localBackup"
                         Write-Host "Backup size: $($backupInfo.Length) bytes"
 
                         # ----------------------------------
-                        # Scale down Odoo
+                        # Scale Odoo down
                         # ----------------------------------
 
                         $deploymentScaledDown = $false
@@ -596,7 +632,7 @@ pipeline {
                             ) | Out-Null
 
                             # ----------------------------------
-                            # Validate Job manifest
+                            # Prepare Kubernetes Job manifest
                             # ----------------------------------
 
                             if (!(Test-Path $env:K8S_JOB_TEMPLATE)) {
@@ -613,7 +649,7 @@ pipeline {
 
                             foreach ($placeholder in $requiredPlaceholders) {
                                 if (!$manifest.Contains($placeholder)) {
-                                    throw "Missing placeholder in Job manifest: $placeholder"
+                                    throw "Missing Job manifest placeholder: $placeholder"
                                 }
                             }
 
@@ -639,7 +675,7 @@ pipeline {
                             )
 
                             # ----------------------------------
-                            # Delete old Job
+                            # Delete previous Job
                             # ----------------------------------
 
                             Write-Host "Deleting previous module Job"
@@ -662,10 +698,10 @@ pipeline {
                             ) | Out-Null
 
                             # ----------------------------------
-                            # Wait for Job completion
+                            # Wait for module installation
                             # ----------------------------------
 
-                            Write-Host "Waiting for module installation"
+                            Write-Host "Waiting for Odoo module installation"
 
                             Invoke-Kubectl @(
                                 "wait", "--for=condition=complete",
@@ -701,10 +737,6 @@ pipeline {
                             ) | Out-Null
                         }
                         finally {
-                            # ----------------------------------
-                            # Restore Odoo replicas
-                            # ----------------------------------
-
                             if ($deploymentScaledDown) {
                                 Write-Host "Restoring Odoo replicas: $originalReplicas"
 
@@ -715,8 +747,7 @@ pipeline {
                                 ) | Out-Null
                             }
 
-                            # Remove temporary backup from PostgreSQL pod.
-                            Write-Host "Removing temporary PostgreSQL pod backup"
+                            Write-Host "Removing temporary PostgreSQL backup"
 
                             try {
                                 Invoke-Kubectl @(
@@ -729,15 +760,15 @@ pipeline {
                             }
                         }
 
-                        Write-Host "Backup and module deployment stage completed"
+                        Write-Host "Backup and module deployment completed"
                     '''
                 }
             }
         }
 
-        // --------------------------------------------------
-        // 7. VERIFY ODOO DEPLOYMENT
-        // --------------------------------------------------
+        // ==================================================
+        // 7. VERIFY DEPLOYMENT
+        // ==================================================
 
         stage('Verify Deployment') {
             steps {
@@ -778,7 +809,7 @@ pipeline {
                             throw "Pod verification failed"
                         }
 
-                        Write-Host "Checking module Job"
+                        Write-Host "Checking module installation Job"
 
                         kubectl get job odoo-module-install `
                             -n $env:K8S_NAMESPACE
@@ -794,9 +825,9 @@ pipeline {
         }
     }
 
-    // ------------------------------------------------------
+    // ======================================================
     // POST ACTIONS
-    // ------------------------------------------------------
+    // ======================================================
 
     post {
         always {
@@ -833,7 +864,7 @@ pipeline {
             Review the failed Jenkins stage.
             Check Docker build and push logs.
             Check Kubernetes Job and pod logs.
-            Verify the archived PostgreSQL backup.
+            Verify the PostgreSQL backup.
             =========================================
             '''
         }
