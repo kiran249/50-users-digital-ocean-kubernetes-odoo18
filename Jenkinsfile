@@ -19,7 +19,7 @@ pipeline {
         choice(
             name: 'ACTION',
             choices: ['INSTALL', 'UPGRADE'],
-            description: 'Select module operation'
+            description: 'Select Odoo module operation'
         )
     }
 
@@ -44,6 +44,7 @@ pipeline {
         stage('Checkout GitHub') {
             steps {
                 checkout scm
+
                 echo 'GitHub checkout completed'
             }
         }
@@ -85,35 +86,31 @@ pipeline {
                 powershell '''
                     $ErrorActionPreference = "Stop"
 
-                    Write-Host "Checking required tools"
-
                     $tools = @("docker", "kubectl", "git")
 
                     foreach ($tool in $tools) {
                         if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-                            throw "$tool is not installed or not available in Jenkins PATH"
+                            throw "$tool is not available in Jenkins PATH"
                         }
 
                         Write-Host "$tool is available"
                     }
 
                     docker --version
-                    if ($LASTEXITCODE -ne 0) {
-                        throw "Docker is not working"
-                    }
+                    $rc = $LASTEXITCODE
+                    if ($rc -ne 0) { throw "Docker check failed" }
 
                     kubectl version --client
-                    if ($LASTEXITCODE -ne 0) {
-                        throw "kubectl is not working"
-                    }
+                    $rc = $LASTEXITCODE
+                    if ($rc -ne 0) { throw "kubectl check failed" }
 
-                    Write-Host "Environment verification successful"
+                    Write-Host "Windows environment verification successful"
                 '''
             }
         }
 
         // ==========================================
-        // 4. BUILD DOCKER IMAGE
+        // 4. FIND DOCKERFILE AND BUILD IMAGE
         // ==========================================
 
         stage('Build Docker Image') {
@@ -121,23 +118,66 @@ pipeline {
                 powershell '''
                     $ErrorActionPreference = "Stop"
 
-                    Write-Host "Building Odoo custom addons image"
+                    Write-Host "Searching for Dockerfile"
 
-                    docker build --pull `
-                        -t "$env:IMAGE" `
-                        -f Dockerfile .
+                    $rootDockerfile = Join-Path $env:WORKSPACE "Dockerfile"
+                    $dockerFolderFile = Join-Path $env:WORKSPACE "docker/Dockerfile"
 
-                    if ($LASTEXITCODE -ne 0) {
-                        throw "Docker image build failed"
+                    if (Test-Path $rootDockerfile) {
+                        $dockerfile = $rootDockerfile
+                    }
+                    elseif (Test-Path $dockerFolderFile) {
+                        $dockerfile = $dockerFolderFile
+                    }
+                    else {
+                        $found = @(
+                            Get-ChildItem -Path $env:WORKSPACE `
+                                -Filter Dockerfile -File -Recurse |
+                            Where-Object {
+                                $_.FullName -notmatch '\\\\(@tmp|\\.git)\\\\'
+                            }
+                        )
+
+                        if ($found.Count -eq 1) {
+                            $dockerfile = $found[0].FullName
+                        }
+                        elseif ($found.Count -gt 1) {
+                            throw "Multiple Dockerfiles found. Keep one in the root or docker folder, or specify its path."
+                        }
+                        else {
+                            throw "Dockerfile not found. Add Dockerfile to the repository."
+                        }
                     }
 
-                    Write-Host "Docker image build successful"
+                    $relativeDockerfile = $dockerfile.Substring(
+                        $env:WORKSPACE.Length
+                    ).TrimStart('\','/').Replace('\','/')
+
+                    Write-Host "Dockerfile found: $relativeDockerfile"
+                    Write-Host "Build context: repository root"
+
+                    $output = & docker build --pull `
+                        -t $env:IMAGE `
+                        -f $dockerfile `
+                        $env:WORKSPACE 2>&1
+
+                    $rc = $LASTEXITCODE
+
+                    $output | ForEach-Object {
+                        Write-Host "$_"
+                    }
+
+                    if ($rc -ne 0) {
+                        throw "Docker image build failed with exit code $rc"
+                    }
+
+                    Write-Host "Docker image built: $env:IMAGE"
                 '''
             }
         }
 
         // ==========================================
-        // 5. PUSH DOCKER HUB
+        // 5. PUSH IMAGE TO DOCKER HUB
         // ==========================================
 
         stage('Push Docker Hub') {
@@ -159,19 +199,26 @@ pipeline {
                             Write-Host "Logging into Docker Hub"
 
                             $env:DOCKER_PASS |
-                                docker login `
+                                & docker login `
                                     -u $env:DOCKER_USER `
                                     --password-stdin
 
-                            if ($LASTEXITCODE -ne 0) {
+                            $rc = $LASTEXITCODE
+
+                            if ($rc -ne 0) {
                                 throw "Docker Hub login failed"
                             }
 
                             Write-Host "Pushing image: $env:IMAGE"
 
-                            docker push $env:IMAGE
+                            $output = & docker push $env:IMAGE 2>&1
+                            $rc = $LASTEXITCODE
 
-                            if ($LASTEXITCODE -ne 0) {
+                            $output | ForEach-Object {
+                                Write-Host "$_"
+                            }
+
+                            if ($rc -ne 0) {
                                 throw "Docker image push failed"
                             }
 
@@ -179,7 +226,8 @@ pipeline {
 
                         }
                         finally {
-                            docker logout
+                            & docker logout 2>&1 |
+                                ForEach-Object { Write-Host "$_" }
                         }
                     '''
                 }
@@ -203,9 +251,36 @@ pipeline {
                     powershell '''
                         $ErrorActionPreference = "Stop"
 
-                        $env:KUBECONFIG = $env:KUBECONFIG
+                        # ----------------------------------
+                        # KUBECTL HELPER
+                        # ----------------------------------
 
-                        $backupDirectory = Join-Path $env:WORKSPACE "db-backup"
+                        function Invoke-Kubectl {
+                            param(
+                                [string[]]$Arguments,
+                                [switch]$AllowFailure
+                            )
+
+                            $output = & kubectl @Arguments 2>&1
+                            $rc = $LASTEXITCODE
+
+                            $output | ForEach-Object {
+                                Write-Host "$_"
+                            }
+
+                            if ($rc -ne 0 -and -not $AllowFailure) {
+                                throw "kubectl failed (exit $rc): $($Arguments -join ' ')"
+                            }
+
+                            return $output
+                        }
+
+                        # ----------------------------------
+                        # INITIALIZE
+                        # ----------------------------------
+
+                        $backupDirectory = Join-Path `
+                            $env:WORKSPACE "db-backup"
 
                         New-Item -ItemType Directory `
                             -Path $backupDirectory `
@@ -214,22 +289,11 @@ pipeline {
                         $backupFile = Join-Path $backupDirectory `
                             "$($env:DATABASE_NAME)-$($env:BUILD_NUMBER).sql.gz"
 
-                        $remoteBackup = "/tmp/$($env:DATABASE_NAME)-$($env:BUILD_NUMBER).sql.gz"
+                        $remoteBackup = "/tmp/odoo-backup-$($env:BUILD_NUMBER).sql.gz"
 
                         $originalReplicas = 1
                         $deploymentScaledDown = $false
-
-                        function Invoke-Kubectl {
-                            param(
-                                [string[]]$KubectlArgs
-                            )
-
-                            & kubectl @KubectlArgs
-
-                            if ($LASTEXITCODE -ne 0) {
-                                throw "kubectl command failed: $($KubectlArgs -join ' ')"
-                            }
-                        }
+                        $postgresPodName = $null
 
                         try {
 
@@ -237,11 +301,11 @@ pipeline {
                             Write-Host "KUBERNETES DEPLOYMENT"
                             Write-Host "=================================="
 
-                            Invoke-Kubectl @(
-                                "cluster-info"
-                            )
+                            # ----------------------------------
+                            # VERIFY KUBERNETES
+                            # ----------------------------------
 
-                            # CHECK DEPLOYMENTS
+                            Invoke-Kubectl @("cluster-info")
 
                             Invoke-Kubectl @(
                                 "get", "deployment", "odoo",
@@ -253,16 +317,21 @@ pipeline {
                                 "-n", $env:NAMESPACE
                             )
 
-                            # GET POSTGRES POD
+                            # ----------------------------------
+                            # FIND POSTGRES POD
+                            # ----------------------------------
 
                             Write-Host "Finding PostgreSQL pod"
 
-                            $postgresDeployment = kubectl get deployment postgres `
-                                -n $env:NAMESPACE -o json | ConvertFrom-Json
+                            $postgresJson = Invoke-Kubectl @(
+                                "get", "deployment", "postgres",
+                                "-n", $env:NAMESPACE,
+                                "-o", "json"
+                            )
 
-                            if ($LASTEXITCODE -ne 0) {
-                                throw "Unable to read PostgreSQL deployment"
-                            }
+                            $postgresDeployment = (
+                                $postgresJson -join "`n"
+                            ) | ConvertFrom-Json
 
                             $selector = $postgresDeployment.spec.selector.matchLabels
 
@@ -273,16 +342,20 @@ pipeline {
                                 }
                             ) -join ","
 
-                            $postgresPods = kubectl get pods `
-                                -n $env:NAMESPACE `
-                                -l $selectorString `
-                                -o json | ConvertFrom-Json
-
-                            if ($LASTEXITCODE -ne 0) {
-                                throw "Unable to find PostgreSQL pods"
+                            if ([string]::IsNullOrWhiteSpace($selectorString)) {
+                                throw "PostgreSQL deployment selector is empty"
                             }
 
-                            $postgresPod = $postgresPods.items |
+                            $podsJson = Invoke-Kubectl @(
+                                "get", "pods",
+                                "-n", $env:NAMESPACE,
+                                "-l", $selectorString,
+                                "-o", "json"
+                            )
+
+                            $pods = ($podsJson -join "`n") | ConvertFrom-Json
+
+                            $postgresPod = $pods.items |
                                 Where-Object {
                                     $_.status.phase -eq "Running"
                                 } |
@@ -294,22 +367,23 @@ pipeline {
 
                             $postgresPodName = $postgresPod.metadata.name
 
-                            Write-Host "PostgreSQL Pod: $postgresPodName"
+                            Write-Host "PostgreSQL pod: $postgresPodName"
 
+                            # ----------------------------------
                             # DATABASE BACKUP
+                            # ----------------------------------
 
                             Write-Host "Creating PostgreSQL backup"
 
+                            $remoteCommand = 'pg_dump -U "$POSTGRES_USER" -d test-db | gzip > ' + $remoteBackup
+
                             Invoke-Kubectl @(
-                                "exec",
-                                $postgresPodName,
+                                "exec", $postgresPodName,
                                 "-n", $env:NAMESPACE,
-                                "--",
-                                "sh", "-c",
-                                "pg_dump -U `"`$POSTGRES_USER`" -d `"$($env:DATABASE_NAME)`" | gzip > `"$remoteBackup`""
+                                "--", "sh", "-c", $remoteCommand
                             )
 
-                            # COPY BACKUP FROM POD
+                            Write-Host "Copying backup to Jenkins workspace"
 
                             Invoke-Kubectl @(
                                 "cp",
@@ -318,29 +392,60 @@ pipeline {
                             )
 
                             if (-not (Test-Path $backupFile)) {
-                                throw "PostgreSQL backup file was not created"
+                                throw "Database backup file not found"
                             }
 
                             if ((Get-Item $backupFile).Length -eq 0) {
-                                throw "PostgreSQL backup file is empty"
+                                throw "Database backup is empty"
                             }
 
                             Write-Host "Database backup completed"
 
-                            # GET ORIGINAL REPLICA COUNT
+                            # Validate gzip file
 
-                            $deployment = kubectl get deployment odoo `
-                                -n $env:NAMESPACE -o json | ConvertFrom-Json
+                            $gzipStream = [System.IO.File]::OpenRead($backupFile)
 
-                            if ($LASTEXITCODE -ne 0) {
-                                throw "Unable to read Odoo deployment"
+                            try {
+                                $header = New-Object byte[] 2
+                                [void]$gzipStream.Read($header, 0, 2)
+
+                                if ($header[0] -ne 31 -or $header[1] -ne 139) {
+                                    throw "Backup is not a valid gzip file"
+                                }
+                            }
+                            finally {
+                                $gzipStream.Dispose()
                             }
 
-                            $originalReplicas = [int]$deployment.spec.replicas
+                            # ----------------------------------
+                            # GET ORIGINAL REPLICAS
+                            # ----------------------------------
+
+                            $odooJson = Invoke-Kubectl @(
+                                "get", "deployment", "odoo",
+                                "-n", $env:NAMESPACE,
+                                "-o", "json"
+                            )
+
+                            $odooDeployment = ($odooJson -join "`n") |
+                                ConvertFrom-Json
+
+                            $originalReplicas = [int]$odooDeployment.spec.replicas
 
                             Write-Host "Original Odoo replicas: $originalReplicas"
 
+                            $odooSelector = $odooDeployment.spec.selector.matchLabels
+
+                            $odooSelectorString = (
+                                $odooSelector.PSObject.Properties |
+                                ForEach-Object {
+                                    "$($_.Name)=$($_.Value)"
+                                }
+                            ) -join ","
+
+                            # ----------------------------------
                             # STOP ODOO
+                            # ----------------------------------
 
                             Write-Host "Stopping Odoo application"
 
@@ -352,31 +457,24 @@ pipeline {
 
                             $deploymentScaledDown = $true
 
-                            # WAIT FOR ODOO PODS TO TERMINATE
-
-                            $odooSelector = $deployment.spec.selector.matchLabels
-
-                            $odooSelectorString = (
-                                $odooSelector.PSObject.Properties |
-                                ForEach-Object {
-                                    "$($_.Name)=$($_.Value)"
-                                }
-                            ) -join ","
+                            # Wait for Odoo pods to terminate
 
                             $deadline = (Get-Date).AddMinutes(5)
 
                             do {
-                                $remainingPods = kubectl get pods `
-                                    -n $env:NAMESPACE `
-                                    -l $odooSelectorString `
-                                    -o json | ConvertFrom-Json
 
-                                if ($LASTEXITCODE -ne 0) {
-                                    throw "Unable to check Odoo pods"
-                                }
+                                $remainingJson = Invoke-Kubectl @(
+                                    "get", "pods",
+                                    "-n", $env:NAMESPACE,
+                                    "-l", $odooSelectorString,
+                                    "-o", "json"
+                                )
+
+                                $remaining = ($remainingJson -join "`n") |
+                                    ConvertFrom-Json
 
                                 $activePods = @(
-                                    $remainingPods.items |
+                                    $remaining.items |
                                     Where-Object {
                                         $_.status.phase -ne "Succeeded" -and
                                         $_.status.phase -ne "Failed"
@@ -397,7 +495,9 @@ pipeline {
 
                             Write-Host "Odoo stopped successfully"
 
+                            # ----------------------------------
                             # DELETE OLD JOB
+                            # ----------------------------------
 
                             Invoke-Kubectl @(
                                 "delete", "job", "odoo-module-deploy",
@@ -406,10 +506,12 @@ pipeline {
                                 "--wait=true"
                             )
 
-                            # PREPARE JOB YAML
+                            # ----------------------------------
+                            # PREPARE JOB MANIFEST
+                            # ----------------------------------
 
-                            $jobTemplate = Join-Path $env:WORKSPACE `
-                                "k8s/odoo-module-job.yaml"
+                            $jobTemplate = Join-Path `
+                                $env:WORKSPACE "k8s/odoo-module-job.yaml"
 
                             if (-not (Test-Path $jobTemplate)) {
                                 throw "k8s/odoo-module-job.yaml not found"
@@ -432,23 +534,27 @@ pipeline {
                                 $env:MODULES_CSV
                             )
 
-                            $tempJobFile = Join-Path $env:WORKSPACE `
-                                "odoo-module-job-generated.yaml"
+                            $tempJobFile = Join-Path `
+                                $env:WORKSPACE "odoo-module-job-generated.yaml"
 
                             Set-Content -Path $tempJobFile `
                                 -Value $jobYaml -Encoding UTF8
 
+                            # ----------------------------------
                             # APPLY JOB
+                            # ----------------------------------
 
-                            Write-Host "Applying Odoo module Job"
+                            Write-Host "Applying module deployment Job"
 
                             Invoke-Kubectl @(
                                 "apply", "-f", $tempJobFile
                             )
 
+                            # ----------------------------------
                             # WAIT FOR JOB
+                            # ----------------------------------
 
-                            Write-Host "Waiting for module operation"
+                            Write-Host "Waiting for module installation"
 
                             Invoke-Kubectl @(
                                 "wait",
@@ -458,7 +564,11 @@ pipeline {
                                 "--timeout=1800s"
                             )
 
+                            # ----------------------------------
                             # DISPLAY JOB LOGS
+                            # ----------------------------------
+
+                            Write-Host "Module installation logs"
 
                             Invoke-Kubectl @(
                                 "logs",
@@ -466,7 +576,9 @@ pipeline {
                                 "-n", $env:NAMESPACE
                             )
 
+                            # ----------------------------------
                             # UPDATE ODOO IMAGE
+                            # ----------------------------------
 
                             Write-Host "Updating Odoo Deployment image"
 
@@ -477,7 +589,9 @@ pipeline {
                                 "-n", $env:NAMESPACE
                             )
 
-                            # RESTORE REPLICAS
+                            # ----------------------------------
+                            # RESTORE ORIGINAL REPLICAS
+                            # ----------------------------------
 
                             Write-Host "Restoring Odoo replicas"
 
@@ -501,33 +615,36 @@ pipeline {
                         }
                         finally {
 
-                            # ALWAYS RESTORE ODOO REPLICAS
-                            # IF DEPLOYMENT FAILED AFTER SCALING DOWN.
+                            # ----------------------------------
+                            # RECOVER REPLICAS AFTER FAILURE
+                            # ----------------------------------
 
                             if ($deploymentScaledDown) {
 
-                                Write-Host "Restoring original Odoo replica count after failure"
+                                Write-Host "Restoring Odoo replicas after deployment failure"
 
                                 kubectl scale deployment/odoo `
                                     -n $env:NAMESPACE `
                                     --replicas=$originalReplicas
 
-                                if ($LASTEXITCODE -eq 0) {
+                                if ($LASTEXITCODE -ne 0) {
+                                    Write-Warning "Could not restore Odoo replicas"
+                                }
+                                else {
 
                                     kubectl rollout status deployment/odoo `
                                         -n $env:NAMESPACE `
                                         --timeout=600s
 
                                     if ($LASTEXITCODE -ne 0) {
-                                        Write-Warning "Odoo rollout did not complete successfully"
+                                        Write-Warning "Odoo rollout recovery requires investigation"
                                     }
-
-                                } else {
-                                    Write-Warning "Could not restore Odoo replicas automatically"
                                 }
                             }
 
-                            # CLEAN REMOTE BACKUP FILE
+                            # ----------------------------------
+                            # REMOVE TEMPORARY REMOTE BACKUP
+                            # ----------------------------------
 
                             if ($postgresPodName) {
 
@@ -559,49 +676,50 @@ pipeline {
                     powershell '''
                         $ErrorActionPreference = "Stop"
 
+                        function Invoke-Kubectl {
+                            param([string[]]$Arguments)
+
+                            $output = & kubectl @Arguments 2>&1
+                            $rc = $LASTEXITCODE
+
+                            $output | ForEach-Object {
+                                Write-Host "$_"
+                            }
+
+                            if ($rc -ne 0) {
+                                throw "kubectl command failed: $($Arguments -join ' ')"
+                            }
+                        }
+
                         Write-Host "=================================="
                         Write-Host "VERIFYING ODOO DEPLOYMENT"
                         Write-Host "=================================="
 
-                        $env:KUBECONFIG = $env:KUBECONFIG
+                        Invoke-Kubectl @(
+                            "get", "pods",
+                            "-n", $env:NAMESPACE,
+                            "-o", "wide"
+                        )
 
-                        Write-Host "Odoo Pods"
+                        Invoke-Kubectl @(
+                            "get", "deployment", "odoo",
+                            "-n", $env:NAMESPACE
+                        )
 
-                        kubectl get pods -n $env:NAMESPACE -o wide
+                        Write-Host "Deployed Odoo image"
 
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Unable to retrieve Odoo pods"
-                        }
+                        Invoke-Kubectl @(
+                            "get", "deployment", "odoo",
+                            "-n", $env:NAMESPACE,
+                            "-o", "jsonpath={.spec.template.spec.containers[?(@.name==`"odoo`")].image}"
+                        )
 
-                        Write-Host "Odoo Deployment"
+                        Invoke-Kubectl @(
+                            "get", "job", "odoo-module-deploy",
+                            "-n", $env:NAMESPACE
+                        )
 
-                        kubectl get deployment odoo -n $env:NAMESPACE
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Unable to retrieve Odoo deployment"
-                        }
-
-                        Write-Host "Deployed Docker Image"
-
-                        kubectl get deployment odoo `
-                            -n $env:NAMESPACE `
-                            -o "jsonpath={.spec.template.spec.containers[?(@.name==`"odoo`")].image}"
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Unable to retrieve Odoo image"
-                        }
-
-                        Write-Host ""
-
-                        Write-Host "Module Deployment Job"
-
-                        kubectl get job odoo-module-deploy -n $env:NAMESPACE
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Unable to retrieve module deployment Job"
-                        }
-
-                        Write-Host "Deployment verification successful"
+                        Write-Host "Odoo deployment verification completed"
                     '''
                 }
             }
@@ -630,7 +748,7 @@ pipeline {
         }
 
         failure {
-            echo 'Odoo deployment failed. Check console output and database backup.'
+            echo 'Odoo deployment failed. Check Console Output and database backup.'
         }
     }
 }
