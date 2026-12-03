@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -317,7 +316,7 @@ pipeline {
                             throw "No PostgreSQL pod found with label app=postgres. Check your PostgreSQL pod labels."
                         }
 
-                        $postgresPod = ($postgresPods -split '\s+')[0]
+                        $postgresPod = ($postgresPods -split '\\s+')[0]
 
                         kubectl wait `
                             --for=condition=Ready `
@@ -367,9 +366,12 @@ pipeline {
                         }
 
                         # Copy backup from PostgreSQL pod to Jenkins workspace.
+                        # Relative destination on purpose: kubectl reads "C:" in a Windows path as a pod name.
+                        Set-Location $env:WORKSPACE
+
                         kubectl cp `
                             "$namespace/$($postgresPod):/tmp/$backupName" `
-                            $backupPath
+                            "backups/$backupName"
 
                         if ($LASTEXITCODE -ne 0) {
                             throw "Failed to copy PostgreSQL backup to Jenkins workspace."
@@ -442,9 +444,12 @@ spec:
 
                         $jobFile = Join-Path $env:WORKSPACE "odoo-module-job-generated.yaml"
 
-                        $jobYaml | Set-Content `
-                            -Path $jobFile `
-                            -Encoding UTF8
+                        # UTF-8 without BOM so kubectl parses the YAML cleanly.
+                        [System.IO.File]::WriteAllText(
+                            $jobFile,
+                            $jobYaml,
+                            (New-Object System.Text.UTF8Encoding $false)
+                        )
 
                         Write-Host "Generated Job manifest: $jobFile"
                         Write-Host "Modules: $modules"
@@ -553,7 +558,7 @@ spec:
                         # Display running image.
                         kubectl get deployment $deployment `
                             -n $namespace `
-                            -o jsonpath='{.spec.template.spec.containers[?(@.name=="odoo")].image}'
+                            -o jsonpath='{.spec.template.spec.containers[*].image}'
 
                         Write-Host ""
                         Write-Host "Odoo deployment verification completed."
