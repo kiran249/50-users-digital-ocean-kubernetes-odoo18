@@ -12,213 +12,183 @@ pipeline {
     parameters {
         string(
             name: 'MODULES',
-            defaultValue: 'just_todo',
+            defaultValue: 'just_todo,tbip_one2many_searchable',
             description: 'Comma-separated Odoo module names'
         )
 
         choice(
             name: 'ACTION',
             choices: ['INSTALL', 'UPGRADE'],
-            description: 'INSTALL = -i, UPGRADE = -u'
+            description: 'Choose whether to install or upgrade modules'
         )
     }
 
     environment {
-        // GitHub
-        GIT_REPO = 'https://github.com/kiran249/odoo18-custom-addons.git'
-        GIT_BRANCH = 'main'
+        GITHUB_REPO = 'https://github.com/kiran249/odoo18-custom-addons.git'
+        GITHUB_BRANCH = 'main'
 
-        // Docker Hub
         DOCKER_IMAGE = 'rkiranreddy0296/odoo18-custom-addons'
 
-        // Kubernetes
         K8S_NAMESPACE = 'odoo18'
         K8S_DEPLOYMENT = 'odoo'
         K8S_CONTAINER = 'odoo'
         K8S_JOB = 'odoo-module-install'
 
-        // PostgreSQL
         DB_SERVICE = 'postgres'
         DB_NAME = 'test-db'
         DB_SECRET = 'odoo-db-secret'
+
+        DOCKER_EXE = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe'
     }
 
     stages {
 
-        // ================================================
-        // 1. CHECKOUT
-        // ================================================
-
         stage('Checkout') {
             steps {
+                echo 'Checking out source code from GitHub'
+
                 checkout([
                     $class: 'GitSCM',
-                    branches: [[name: "*/${GIT_BRANCH}"]],
+                    branches: [[name: "*/${GITHUB_BRANCH}"]],
                     userRemoteConfigs: [[
-                        url: GIT_REPO,
+                        url: "${GITHUB_REPO}",
                         credentialsId: 'github-credentials'
                     ]]
                 ])
 
                 powershell '''
-                    $ErrorActionPreference = "Stop"
+                    Write-Host "Repository checkout completed."
+                    Write-Host "Current workspace: $env:WORKSPACE"
+                    Write-Host "Current build: $env:BUILD_NUMBER"
 
-                    Write-Host "GitHub checkout completed."
-                    Write-Host "Workspace: $env:WORKSPACE"
-
-                    $requiredPaths = @(
-                        "docker/Dockerfile",
-                        "custom-addons",
-                        "k8s"
-                    )
-
-                    foreach ($path in $requiredPaths) {
-                        if (!(Test-Path $path)) {
-                            throw "Required path missing: $path"
-                        }
+                    if (!(Test-Path "custom-addons")) {
+                        throw "custom-addons directory not found."
                     }
 
-                    Write-Host "Available custom addons:"
-                    Get-ChildItem custom-addons -Directory
+                    Get-ChildItem "custom-addons" -Directory |
+                        Select-Object -ExpandProperty Name
                 '''
             }
         }
 
-        // ================================================
-        // 2. VALIDATE MODULES
-        // ================================================
-
-        stage('Validate') {
+        stage('Validate Modules') {
             steps {
+                echo 'Validating selected Odoo modules'
+
                 powershell '''
-                    $ErrorActionPreference = "Stop"
-
-                    if ([string]::IsNullOrWhiteSpace($env:MODULES)) {
-                        throw "MODULES cannot be empty."
-                    }
-
-                    if ($env:MODULES -notmatch '^[a-zA-Z0-9_,.-]+$') {
-                        throw "Invalid module name format."
-                    }
-
-                    if ($env:ACTION -notin @("INSTALL", "UPGRADE")) {
-                        throw "Invalid action."
-                    }
-
                     $modules = $env:MODULES -split ','
+
+                    if (!$modules -or $modules.Count -eq 0) {
+                        throw "No modules were selected."
+                    }
 
                     foreach ($module in $modules) {
                         $module = $module.Trim()
 
-                        if ([string]::IsNullOrWhiteSpace($module)) {
-                            throw "Empty module name found."
+                        if ($module -notmatch '^[A-Za-z0-9_]+$') {
+                            throw "Invalid module name: $module"
                         }
 
-                        $manifest = Join-Path "custom-addons" "$module/__manifest__.py"
+                        $modulePath = Join-Path "custom-addons" $module
+                        $manifest = Join-Path $modulePath "__manifest__.py"
 
-                        if (!(Test-Path $manifest)) {
-                            throw "Module manifest not found: $manifest"
+                        if (!(Test-Path $modulePath -PathType Container)) {
+                            throw "Module directory not found: $modulePath"
+                        }
+
+                        if (!(Test-Path $manifest -PathType Leaf)) {
+                            throw "Odoo manifest not found: $manifest"
                         }
 
                         Write-Host "Validated module: $module"
                     }
 
+                    Write-Host "All selected modules are valid."
                     Write-Host "Action: $env:ACTION"
-                    Write-Host "Module validation successful."
                 '''
             }
         }
-
-        // ================================================
-        // 3. ENVIRONMENT CHECK
-        // ================================================
 
         stage('Environment Check') {
             steps {
-                powershell '''
-                    $ErrorActionPreference = "Stop"
+                echo 'Checking required tools'
 
-                    $docker = "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe"
+                powershell '''
+                    $docker = $env:DOCKER_EXE
 
                     if (!(Test-Path $docker)) {
-                        throw "Docker executable not found."
-                    }
-
-                    if (!(Get-Command kubectl -ErrorAction SilentlyContinue)) {
-                        throw "kubectl not found in PATH."
-                    }
-
-                    if (!(Get-Command git -ErrorAction SilentlyContinue)) {
-                        throw "Git not found in PATH."
+                        throw "Docker executable not found: $docker"
                     }
 
                     & $docker version
-
                     if ($LASTEXITCODE -ne 0) {
-                        throw "Docker Engine is unavailable."
+                        throw "Docker is not available."
                     }
 
                     kubectl version --client
-
                     if ($LASTEXITCODE -ne 0) {
-                        throw "kubectl check failed."
+                        throw "kubectl is not available."
                     }
 
-                    Write-Host "Environment check successful."
+                    git --version
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "Git is not available."
+                    }
+
+                    Write-Host "Environment checks passed."
                 '''
             }
         }
-
-        // ================================================
-        // 4. BUILD DOCKER IMAGE
-        // ================================================
 
         stage('Build Docker Image') {
             steps {
+                echo 'Building Odoo custom-addons Docker image'
+
                 powershell '''
-                    $ErrorActionPreference = "Stop"
-
-                    $docker = "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe"
-
+                    $docker = $env:DOCKER_EXE
                     $imageTag = "$env:DOCKER_IMAGE`:$env:BUILD_NUMBER"
                     $latestTag = "$env:DOCKER_IMAGE`:latest"
 
+                    if (!(Test-Path "docker/Dockerfile")) {
+                        throw "Dockerfile not found at docker/Dockerfile"
+                    }
+
+                    if (!(Test-Path "custom-addons")) {
+                        throw "custom-addons directory not found."
+                    }
+
                     Write-Host "Building image: $imageTag"
 
-                    $process = Start-Process `
-                        -FilePath $docker `
-                        -ArgumentList @(
-                            "build",
-                            "-t", $imageTag,
-                            "-t", $latestTag,
-                            "-f", "docker/Dockerfile",
-                            "."
-                        ) `
-                        -Wait `
-                        -PassThru `
-                        -NoNewWindow
+                    & $docker build `
+                        -t $imageTag `
+                        -t $latestTag `
+                        -f "docker/Dockerfile" .
 
-                    if ($process.ExitCode -ne 0) {
+                    if ($LASTEXITCODE -ne 0) {
                         throw "Docker image build failed."
                     }
 
-                    Write-Host "Docker image build successful."
+                    Write-Host "Docker image build completed."
 
-                    & $docker image inspect $imageTag
+                    # Verify that both module manifests exist inside the image.
+                    & $docker run --rm `
+                        --entrypoint sh `
+                        $imageTag `
+                        -c "test -f /mnt/extra-addons/just_todo/__manifest__.py && test -f /mnt/extra-addons/tbip_one2many_searchable/__manifest__.py"
 
                     if ($LASTEXITCODE -ne 0) {
-                        throw "Built image inspection failed."
+                        throw "Expected custom modules were not found inside the Docker image. Check Docker build context and .dockerignore."
                     }
+
+                    Write-Host "Custom modules verified inside Docker image."
                 '''
             }
         }
 
-        // ================================================
-        // 5. DOCKER HUB LOGIN
-        // ================================================
-
         stage('Docker Hub Login') {
             steps {
+                echo 'Authenticating with Docker Hub'
+
                 withCredentials([
                     usernamePassword(
                         credentialsId: 'dockerhub-credentials-new',
@@ -227,11 +197,7 @@ pipeline {
                     )
                 ]) {
                     powershell '''
-                        $ErrorActionPreference = "Stop"
-
-                        $docker = "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe"
-
-                        $env:DOCKER_EXE = $docker
+                        $env:DOCKER_EXE = $env:DOCKER_EXE
 
                         $cmd = 'echo %DOCKER_TOKEN%| "%DOCKER_EXE%" login --username "%DOCKER_USER%" --password-stdin'
 
@@ -252,46 +218,36 @@ pipeline {
             }
         }
 
-        // ================================================
-        // 6. PUSH IMAGE
-        // ================================================
-
         stage('Push Docker Image') {
             steps {
+                echo 'Pushing Docker images to Docker Hub'
+
                 powershell '''
-                    $ErrorActionPreference = "Stop"
-
-                    $docker = "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe"
-
+                    $docker = $env:DOCKER_EXE
                     $imageTag = "$env:DOCKER_IMAGE`:$env:BUILD_NUMBER"
                     $latestTag = "$env:DOCKER_IMAGE`:latest"
 
-                    foreach ($image in @($imageTag, $latestTag)) {
-                        Write-Host "Pushing: $image"
+                    & $docker push $imageTag
 
-                        $process = Start-Process `
-                            -FilePath $docker `
-                            -ArgumentList @("push", $image) `
-                            -Wait `
-                            -PassThru `
-                            -NoNewWindow
-
-                        if ($process.ExitCode -ne 0) {
-                            throw "Docker push failed: $image"
-                        }
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "Failed to push build-number image."
                     }
 
-                    Write-Host "Docker images pushed successfully."
+                    & $docker push $latestTag
+
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "Failed to push latest image."
+                    }
+
+                    Write-Host "Both Docker image tags pushed successfully."
                 '''
             }
         }
 
-        // ================================================
-        // 7. POSTGRESQL BACKUP AND MODULE JOB
-        // ================================================
-
         stage('Kubernetes Module Deployment') {
             steps {
+                echo 'Deploying custom modules to Kubernetes'
+
                 withCredentials([
                     file(
                         credentialsId: 'kubeconfig-odoo',
@@ -309,117 +265,11 @@ pipeline {
                         $secret = $env:DB_SECRET
                         $jobName = $env:K8S_JOB
 
-                        $image = "$env:DOCKER_IMAGE`:$env:BUILD_NUMBER"
+                        $imageTag = "$env:DOCKER_IMAGE`:$env:BUILD_NUMBER"
 
-                        // CHECK KUBERNETES
-                        Write-Host "Checking Kubernetes connection..."
+                        $modules = ($env:MODULES -split ',' |
+                            ForEach-Object { $_.Trim() }) -join ','
 
-                        kubectl cluster-info
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Kubernetes connection failed."
-                        }
-
-                        // CHECK NAMESPACE
-                        kubectl get namespace $namespace
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Namespace not found."
-                        }
-
-                        // CHECK ODOO DEPLOYMENT
-                        kubectl get deployment $env:K8S_DEPLOYMENT -n $namespace
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Odoo Deployment not found."
-                        }
-
-                        // CHECK POSTGRES SERVICE
-                        kubectl get service $dbService -n $namespace
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "PostgreSQL Service not found."
-                        }
-
-                        // CHECK SECRET
-                        kubectl get secret $secret -n $namespace
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Database Secret not found."
-                        }
-
-                        // FIND POSTGRES POD
-                        $postgresPod = kubectl get pods `
-                            -n $namespace `
-                            -l app=postgres `
-                            -o jsonpath='{.items[0].metadata.name}'
-
-                        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($postgresPod)) {
-                            throw "PostgreSQL Pod not found. Check app=postgres label."
-                        }
-
-                        Write-Host "PostgreSQL Pod: $postgresPod"
-
-                        // READ POSTGRES USER
-                        $dbUserEncoded = kubectl get secret $secret `
-                            -n $namespace `
-                            -o jsonpath='{.data.POSTGRES_USER}'
-
-                        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($dbUserEncoded)) {
-                            throw "POSTGRES_USER missing from Secret."
-                        }
-
-                        $dbUser = [System.Text.Encoding]::UTF8.GetString(
-                            [System.Convert]::FromBase64String($dbUserEncoded)
-                        )
-
-                        // CREATE BACKUP DIRECTORY
-                        $backupDir = Join-Path $env:WORKSPACE "backups"
-
-                        New-Item `
-                            -ItemType Directory `
-                            -Force `
-                            -Path $backupDir | Out-Null
-
-                        $backupFile = Join-Path $backupDir "test-db-build-$env:BUILD_NUMBER.dump"
-
-                        // POSTGRESQL BACKUP
-                        Write-Host "Creating PostgreSQL backup..."
-
-                        $kubectl = (Get-Command kubectl).Source
-
-                        $backupProcess = Start-Process `
-                            -FilePath $kubectl `
-                            -ArgumentList @(
-                                "exec",
-                                "-n", $namespace,
-                                $postgresPod,
-                                "--",
-                                "pg_dump",
-                                "-Fc",
-                                "-U", $dbUser,
-                                "-d", $dbName
-                            ) `
-                            -RedirectStandardOutput $backupFile `
-                            -Wait `
-                            -PassThru `
-                            -NoNewWindow
-
-                        if ($backupProcess.ExitCode -ne 0) {
-                            throw "PostgreSQL backup failed."
-                        }
-
-                        if (!(Test-Path $backupFile)) {
-                            throw "Backup file was not created."
-                        }
-
-                        if ((Get-Item $backupFile).Length -eq 0) {
-                            throw "Backup file is empty."
-                        }
-
-                        Write-Host "PostgreSQL backup completed: $backupFile"
-
-                        // SELECT MODULE ACTION
                         if ($env:ACTION -eq "INSTALL") {
                             $moduleFlag = "-i"
                         }
@@ -427,22 +277,116 @@ pipeline {
                             $moduleFlag = "-u"
                         }
 
-                        $modules = ($env:MODULES -split ',' | ForEach-Object { $_.Trim() }) -join ','
-
-                        Write-Host "Action: $moduleFlag"
-                        Write-Host "Modules: $modules"
-                        Write-Host "Image: $image"
-
-                        // DELETE PREVIOUS JOB
-                        kubectl delete job $jobName `
-                            -n $namespace `
-                            --ignore-not-found
-
+                        # Check Kubernetes connectivity.
+                        kubectl cluster-info
                         if ($LASTEXITCODE -ne 0) {
-                            throw "Failed to delete previous Job."
+                            throw "Cannot connect to Kubernetes cluster."
                         }
 
-                        // GENERATE JOB YAML
+                        # Check namespace.
+                        kubectl get namespace $namespace
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "Kubernetes namespace $namespace does not exist."
+                        }
+
+                        # Check Odoo Deployment.
+                        kubectl get deployment $env:K8S_DEPLOYMENT -n $namespace
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "Odoo Deployment not found."
+                        }
+
+                        # Check database Service.
+                        kubectl get service $dbService -n $namespace
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "PostgreSQL Service not found."
+                        }
+
+                        # Check database Secret.
+                        kubectl get secret $secret -n $namespace
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "Database Secret not found."
+                        }
+
+                        # Check PostgreSQL pod.
+                        $postgresPods = kubectl get pods `
+                            -n $namespace `
+                            -l app=postgres `
+                            -o jsonpath='{.items[*].metadata.name}'
+
+                        if ($LASTEXITCODE -ne 0 -or !$postgresPods) {
+                            throw "No PostgreSQL pod found with label app=postgres. Check your PostgreSQL pod labels."
+                        }
+
+                        $postgresPod = ($postgresPods -split '\s+')[0]
+
+                        kubectl wait `
+                            --for=condition=Ready `
+                            "pod/$postgresPod" `
+                            -n $namespace `
+                            --timeout=180s
+
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "PostgreSQL pod is not ready."
+                        }
+
+                        # Read database username from Kubernetes Secret.
+                        $dbUserEncoded = kubectl get secret $secret `
+                            -n $namespace `
+                            -o jsonpath='{.data.POSTGRES_USER}'
+
+                        if ($LASTEXITCODE -ne 0 -or !$dbUserEncoded) {
+                            throw "POSTGRES_USER key not found in Kubernetes Secret."
+                        }
+
+                        $dbUser = [System.Text.Encoding]::UTF8.GetString(
+                            [System.Convert]::FromBase64String($dbUserEncoded)
+                        )
+
+                        # Create backup directory.
+                        $backupDir = Join-Path $env:WORKSPACE "backups"
+
+                        New-Item -ItemType Directory `
+                            -Force `
+                            -Path $backupDir | Out-Null
+
+                        $backupName = "odoo-$($env:BUILD_NUMBER)-$(Get-Date -Format 'yyyyMMdd-HHmmss').dump"
+                        $backupPath = Join-Path $backupDir $backupName
+
+                        Write-Host "Taking PostgreSQL backup..."
+
+                        # pg_dump runs inside the PostgreSQL pod.
+                        # This uses the PostgreSQL pod's local socket authentication.
+                        $dumpCommand = "pg_dump -U '$dbUser' -d '$dbName' -Fc -f '/tmp/$backupName'"
+
+                        kubectl exec $postgresPod `
+                            -n $namespace `
+                            -- sh -c $dumpCommand
+
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "PostgreSQL backup failed."
+                        }
+
+                        # Copy backup from PostgreSQL pod to Jenkins workspace.
+                        kubectl cp `
+                            "$namespace/$($postgresPod):/tmp/$backupName" `
+                            $backupPath
+
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "Failed to copy PostgreSQL backup to Jenkins workspace."
+                        }
+
+                        Write-Host "Database backup saved: $backupPath"
+
+                        # Remove any previous module installation Job.
+                        kubectl delete job $jobName `
+                            -n $namespace `
+                            --ignore-not-found=true
+
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "Could not remove previous module Job."
+                        }
+
+                        # Generate Kubernetes Job manifest.
                         $jobYaml = @"
 apiVersion: batch/v1
 kind: Job
@@ -452,12 +396,16 @@ metadata:
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 86400
   template:
+    metadata:
+      labels:
+        app: odoo-module-install
     spec:
       restartPolicy: Never
       containers:
         - name: odoo-module-install
-          image: $image
+          image: $imageTag
           imagePullPolicy: Always
           args:
             - "-d"
@@ -483,17 +431,7 @@ spec:
                   key: POSTGRES_PASSWORD
 "@
 
-                        $jobFile = Join-Path $env:WORKSPACE "odoo-module-job-generated.yaml"
-
-                        Set-Content `
-                            -Path $jobFile `
-                            -Value $jobYaml `
-                            -Encoding ASCII
-
-                        Write-Host "Generated Kubernetes Job YAML:"
-                        Get-Content $jobFile
-
-                        // VALIDATE GENERATED YAML
+                        # Validate generated YAML before applying.
                         if (!$jobYaml.Contains('--db_user=$(DB_USER)')) {
                             throw "DB_USER variable was not generated correctly."
                         }
@@ -502,62 +440,55 @@ spec:
                             throw "DB_PASSWORD variable was not generated correctly."
                         }
 
-                        Write-Host "Kubernetes variable validation successful."
+                        $jobFile = Join-Path $env:WORKSPACE "odoo-module-job-generated.yaml"
 
-                        // APPLY JOB
+                        $jobYaml | Set-Content `
+                            -Path $jobFile `
+                            -Encoding UTF8
+
+                        Write-Host "Generated Job manifest: $jobFile"
+                        Write-Host "Modules: $modules"
+                        Write-Host "Action: $env:ACTION"
+                        Write-Host "Image: $imageTag"
+
+                        # Apply Kubernetes Job.
                         kubectl apply -f $jobFile
 
                         if ($LASTEXITCODE -ne 0) {
-                            throw "Failed to create Odoo module Job."
+                            throw "Failed to create Kubernetes module installation Job."
                         }
 
-                        // WAIT FOR JOB COMPLETION
-                        Write-Host "Waiting for Odoo module operation..."
+                        # Wait for module installation to finish.
+                        Write-Host "Waiting for Odoo module installation..."
 
                         kubectl wait `
                             --for=condition=complete `
                             "job/$jobName" `
                             -n $namespace `
-                            --timeout=1800s
+                            --timeout=30m
 
-                        if ($LASTEXITCODE -ne 0) {
+                        $waitExitCode = $LASTEXITCODE
 
-                            Write-Host "Module Job failed. Fetching logs..."
-
-                            $jobPod = kubectl get pods `
-                                -n $namespace `
-                                -l "job-name=$jobName" `
-                                -o jsonpath='{.items[0].metadata.name}'
-
-                            if ($jobPod) {
-                                kubectl logs $jobPod -n $namespace
-                            }
-
-                            throw "Odoo module installation or upgrade failed."
-                        }
-
-                        // DISPLAY JOB LOGS
-                        $jobPod = kubectl get pods `
+                        # Always retrieve logs for diagnosis.
+                        kubectl logs `
+                            "job/$jobName" `
                             -n $namespace `
-                            -l "job-name=$jobName" `
-                            -o jsonpath='{.items[0].metadata.name}'
+                            --all-containers=true
 
-                        if ($jobPod) {
-                            kubectl logs $jobPod -n $namespace
+                        if ($waitExitCode -ne 0) {
+                            throw "Odoo module installation Job failed or timed out. Review the Job logs above."
                         }
 
-                        Write-Host "Odoo module operation completed successfully."
+                        Write-Host "Odoo module installation completed successfully."
                     '''
                 }
             }
         }
 
-        // ================================================
-        // 8. UPDATE ODOO DEPLOYMENT
-        // ================================================
-
         stage('Update Odoo Deployment') {
             steps {
+                echo 'Updating Odoo Deployment with the new custom-addons image'
+
                 withCredentials([
                     file(
                         credentialsId: 'kubeconfig-odoo',
@@ -565,30 +496,45 @@ spec:
                     )
                 ]) {
                     powershell '''
-                        $ErrorActionPreference = "Stop"
+                        $env:KUBECONFIG = $env:KUBECONFIG_FILE
 
+                        $imageTag = "$env:DOCKER_IMAGE`:$env:BUILD_NUMBER"
+                        $deployment = $env:K8S_DEPLOYMENT
+                        $container = $env:K8S_CONTAINER
+                        $namespace = $env:K8S_NAMESPACE
+
+                        kubectl set image `
+                            "deployment/$deployment" `
+                            "$container=$imageTag" `
+                            -n $namespace
+
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "Failed to update Odoo Deployment image."
+                        }
+
+                        Write-Host "Updated image: $imageTag"
+                    '''
+                }
+            }
+        }
+
+        stage('Deployment Verification') {
+            steps {
+                echo 'Verifying Odoo Kubernetes Deployment'
+
+                withCredentials([
+                    file(
+                        credentialsId: 'kubeconfig-odoo',
+                        variable: 'KUBECONFIG_FILE'
+                    )
+                ]) {
+                    powershell '''
                         $env:KUBECONFIG = $env:KUBECONFIG_FILE
 
                         $namespace = $env:K8S_NAMESPACE
                         $deployment = $env:K8S_DEPLOYMENT
-                        $container = $env:K8S_CONTAINER
 
-                        $image = "$env:DOCKER_IMAGE`:$env:BUILD_NUMBER"
-
-                        Write-Host "Updating Odoo Deployment..."
-                        Write-Host "Image: $image"
-
-                        kubectl set image `
-                            "deployment/$deployment" `
-                            "$container=$image" `
-                            -n $namespace
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Failed to update Odoo Deployment."
-                        }
-
-                        Write-Host "Waiting for Odoo rollout..."
-
+                        # Wait for Odoo rollout.
                         kubectl rollout status `
                             "deployment/$deployment" `
                             -n $namespace `
@@ -598,94 +544,49 @@ spec:
                             throw "Odoo Deployment rollout failed."
                         }
 
-                        Write-Host "Odoo Deployment updated successfully."
-                    '''
-                }
-            }
-        }
+                        # Display Deployment status.
+                        kubectl get deployment $deployment -n $namespace
 
-        // ================================================
-        // 9. DEPLOYMENT VERIFICATION
-        // ================================================
-
-        stage('Deployment Verification') {
-            steps {
-                withCredentials([
-                    file(
-                        credentialsId: 'kubeconfig-odoo',
-                        variable: 'KUBECONFIG_FILE'
-                    )
-                ]) {
-                    powershell '''
-                        $ErrorActionPreference = "Stop"
-
-                        $env:KUBECONFIG = $env:KUBECONFIG_FILE
-
-                        $namespace = $env:K8S_NAMESPACE
-
-                        Write-Host "========== ODOO DEPLOYMENT =========="
-
-                        kubectl get deployment odoo -n $namespace
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Odoo Deployment verification failed."
-                        }
-
-                        Write-Host "========== ODOO PODS =========="
-
+                        # Display Odoo pods.
                         kubectl get pods -n $namespace -o wide
 
-                        Write-Host "========== POSTGRESQL PODS =========="
+                        # Display running image.
+                        kubectl get deployment $deployment `
+                            -n $namespace `
+                            -o jsonpath='{.spec.template.spec.containers[?(@.name=="odoo")].image}'
 
-                        kubectl get pods -n $namespace -l app=postgres
-
-                        Write-Host "========== MODULE JOB =========="
-
-                        kubectl get job $env:K8S_JOB -n $namespace
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Module Job verification failed."
-                        }
-
-                        Write-Host "Deployment verification completed."
+                        Write-Host ""
+                        Write-Host "Odoo deployment verification completed."
                     '''
                 }
             }
         }
     }
 
-    // ================================================
-    // POST BUILD
-    // ================================================
-
     post {
+        success {
+            echo 'Odoo custom-addons deployment completed successfully.'
+        }
+
+        failure {
+            echo 'Odoo custom-addons deployment failed. Review the failed stage and its logs.'
+        }
 
         always {
             archiveArtifacts(
-                artifacts: 'backups/*.dump',
+                artifacts: 'backups/*,odoo-module-job-generated.yaml',
                 allowEmptyArchive: true
             )
 
             powershell '''
-                $docker = "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe"
+                $docker = $env:DOCKER_EXE
 
                 if (Test-Path $docker) {
                     & $docker logout
-                    Write-Host "Docker Hub logout completed."
                 }
             '''
-        }
 
-        success {
-            echo 'SUCCESS: Odoo 18 custom-addons deployment completed.'
-        }
-
-        failure {
-            echo 'FAILED: Odoo 18 deployment failed. Check the failed stage logs.'
-        }
-
-        aborted {
-            echo 'ABORTED: Jenkins pipeline was stopped.'
+            echo 'Pipeline execution finished.'
         }
     }
 }
