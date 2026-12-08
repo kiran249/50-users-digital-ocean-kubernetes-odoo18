@@ -1,0 +1,5 @@
+# /etc/cron.d/uat-backup on uat-backup-01 (README, step 15).
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Every night at 01:30 (droplet time zone).
+30 1 * * * root /usr/local/sbin/uat-backup all >> /var/log/uat-backup.log 2>&1

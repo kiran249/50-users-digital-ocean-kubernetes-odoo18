@@ -20,17 +20,6 @@ spec:
         app: odoo-module-install
     spec:
       restartPolicy: Never
-      initContainers:
-        # hostPath volumes are created root-owned. Run the Odoo image as root
-        # and chown by name, so the owner always matches the image's odoo user.
-        - name: fix-filestore-permissions
-          image: __IMAGE__
-          securityContext:
-            runAsUser: 0
-          command: ["chown", "-R", "odoo:odoo", "/var/lib/odoo"]
-          volumeMounts:
-            - name: odoo-storage
-              mountPath: /var/lib/odoo
       containers:
         - name: odoo-module-install
           image: __IMAGE__
@@ -70,10 +59,11 @@ spec:
             - name: odoo-config
               mountPath: /etc/odoo/odoo.conf
               subPath: odoo.conf
+              readOnly: true
       volumes:
         - name: odoo-storage
           persistentVolumeClaim:
             claimName: odoo-pvc
         - name: odoo-config
-          configMap:
-            name: odoo-config
+          secret:
+            secretName: odoo-config

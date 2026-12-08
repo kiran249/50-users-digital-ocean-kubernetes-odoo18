@@ -31,23 +31,28 @@ pipeline {
         string(
             name: 'RESTORE_IMAGE',
             defaultValue: '',
-            description: 'RESTORE only, optional: image to run instead of the recorded one, e.g. rkiranreddy0296/odoo18-custom-addons:41'
+            description: 'RESTORE only, optional: image to run instead of the recorded one, e.g. harbor.uat.internal/odoo/odoo18-custom-addons:41'
         )
     }
 
     environment {
-        GITHUB_REPO = 'https://github.com/kiran249/odoo18-custom-addons.git'
+        GITHUB_REPO = 'https://github.com/kiran249/50-users-digital-ocean-kubernetes-odoo18.git'
         GITHUB_BRANCH = 'main'
 
-        DOCKER_IMAGE = 'rkiranreddy0296/odoo18-custom-addons'
+        // Harbor on uat-harbor-01 (private network, internal CA).
+        REGISTRY = 'harbor.uat.internal'
+        DOCKER_IMAGE = 'harbor.uat.internal/odoo/odoo18-custom-addons'
 
         K8S_NAMESPACE = 'odoo18'
         K8S_DEPLOYMENT = 'odoo'
         K8S_CONTAINER = 'odoo'
         K8S_JOB = 'odoo-module-install'
 
+        // In-cluster name of PostgreSQL (used by the module Job) and its
+        // droplet's private name (used by backups and restore from Jenkins).
         DB_SERVICE = 'postgres'
-        DB_NAME = 'test-db'
+        DB_HOST = 'db.uat.internal'
+        DB_NAME = 'odoo-uat'
         DB_SECRET = 'odoo-db-secret'
 
         JOB_TIMEOUT_SECONDS = '1800'
@@ -157,9 +162,9 @@ pipeline {
             steps {
                 withCredentials([
                     usernamePassword(
-                        credentialsId: 'dockerhub-credentials-new',
-                        usernameVariable: 'DOCKER_USER',
-                        passwordVariable: 'DOCKER_TOKEN'
+                        credentialsId: 'harbor-credentials',
+                        usernameVariable: 'REGISTRY_USER',
+                        passwordVariable: 'REGISTRY_PASSWORD'
                     )
                 ]) {
                     sh './ci/push-image.sh'
@@ -234,9 +239,9 @@ pipeline {
                 withCredentials([
                     file(credentialsId: 'kubeconfig-odoo', variable: 'KUBECONFIG'),
                     usernamePassword(
-                        credentialsId: 'dockerhub-credentials-new',
-                        usernameVariable: 'DOCKER_USER',
-                        passwordVariable: 'DOCKER_TOKEN'
+                        credentialsId: 'harbor-credentials',
+                        usernameVariable: 'REGISTRY_USER',
+                        passwordVariable: 'REGISTRY_PASSWORD'
                     )
                 ]) {
                     withEnv([
@@ -324,7 +329,7 @@ pipeline {
             sh '''
                 echo "Cleaning Docker resources..."
 
-                docker logout || true
+                docker logout "$REGISTRY" || true
                 docker image prune -f || true
             '''
         }

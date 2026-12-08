@@ -1,0 +1,24 @@
+# /etc/rancher/rke2/config.yaml on uat-k8s-cp02 and uat-k8s-cp03
+# (README, step 9.3). Same as cp01 plus "server:". Replace <RKE2_TOKEN> and
+# <PRIVATE_IP> (this droplet's own private IP).
+server: https://k8s-api.uat.internal:9345
+token: <RKE2_TOKEN>
+node-ip: <PRIVATE_IP>
+advertise-address: <PRIVATE_IP>
+tls-san:
+  - k8s-api.uat.internal
+  - uat-lb-01.uat.internal
+write-kubeconfig-mode: "0600"
+cni: canal
+node-taint:
+  - "CriticalAddonsOnly=true:NoExecute"
+disable:
+  - rke2-ingress-nginx
+  - rke2-traefik
+etcd-snapshot-schedule-cron: "0 */6 * * *"
+etcd-snapshot-retention: 20
+kube-apiserver-arg:
+  - "audit-log-path=/var/lib/rancher/rke2/server/logs/audit.log"
+  - "audit-log-maxage=14"
+  - "audit-log-maxbackup=5"
+  - "audit-log-maxsize=100"

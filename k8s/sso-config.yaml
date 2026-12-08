@@ -1,0 +1,18 @@
+# Public URLs, read by Odoo (tbip_keycloak_sso), Keycloak's realm import and
+# the module Job. Replace uat.example.com with your domain (README, step 12.1).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sso-config
+  namespace: odoo18
+data:
+  ODOO_PUBLIC_URL: "https://odoo.uat.example.com"
+  WSO2_PUBLIC_URL: "https://apim.uat.example.com"
+  # Grafana runs on uat-monitor-01 and is reached over the VPN.
+  GRAFANA_PUBLIC_URL: "http://grafana.uat.internal:3000"
+  # Keycloak. Remove these four lines if you do not deploy Keycloak: the
+  # Odoo module then leaves its login button disabled.
+  KEYCLOAK_URL: "https://sso.uat.example.com"
+  KEYCLOAK_INTERNAL_URL: "http://keycloak.odoo18.svc.cluster.local:8080"
+  KEYCLOAK_REALM: "odoo"
+  KEYCLOAK_ODOO_CLIENT_ID: "odoo"

@@ -1,0 +1,7 @@
+# /etc/rancher/rke2/config.yaml on uat-k8s-wk01 and uat-k8s-wk02
+# (README, step 9.4). Replace <RKE2_TOKEN> and <PRIVATE_IP>.
+server: https://k8s-api.uat.internal:9345
+token: <RKE2_TOKEN>
+node-ip: <PRIVATE_IP>
+node-label:
+  - "node-role.kubernetes.io/worker=true"

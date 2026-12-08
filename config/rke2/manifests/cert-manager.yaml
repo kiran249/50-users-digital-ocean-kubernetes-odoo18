@@ -1,0 +1,18 @@
+# Copy to /var/lib/rancher/rke2/server/manifests/ on uat-k8s-cp01 (README, step 10).
+# Issues Let's Encrypt certificates for the public host names (HTTP-01
+# challenge through HAProxy :80 -> Traefik). The ClusterIssuers are in
+# k8s/cluster-issuers.yaml.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: cert-manager
+  namespace: kube-system
+spec:
+  repo: https://charts.jetstack.io
+  chart: cert-manager
+  version: "v1.19.1"
+  targetNamespace: cert-manager
+  createNamespace: true
+  valuesContent: |-
+    crds:
+      enabled: true

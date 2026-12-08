@@ -3,3 +3,5 @@ __pycache__/
 backups/
 *.dump
 odoo-module-job-generated.yaml
+*.kubeconfig
+.env

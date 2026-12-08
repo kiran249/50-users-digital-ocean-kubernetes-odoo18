@@ -1,0 +1,65 @@
+# Monitoring on uat-monitor-01 (README, step 14). Run from /srv/monitoring:
+#   docker compose up -d
+# host networking: the containers use the droplet's /etc/hosts (*.uat.internal)
+# and are reachable only on the private network (cloud firewall).
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    network_mode: host
+    restart: unless-stopped
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=60GB
+      - --web.listen-address=:9090
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - ./data/prometheus:/prometheus
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    network_mode: host
+    restart: unless-stopped
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=:9093
+      - --cluster.listen-address=
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+      - ./data/alertmanager:/alertmanager
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+      - --web.listen-address=127.0.0.1:9115
+    volumes:
+      - ./blackbox:/etc/blackbox:ro
+      # Trust the internal CA (Harbor) like the droplet does.
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    network_mode: host
+    restart: unless-stopped
+    user: "472:0"
+    env_file: .env
+    environment:
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_SERVER_ROOT_URL: http://grafana.uat.internal:3000/
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/odoo-stack/odoo-stack.json
+    volumes:
+      - ./data/grafana:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana/dashboards/odoo-stack:ro

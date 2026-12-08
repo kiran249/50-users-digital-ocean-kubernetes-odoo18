@@ -1,23 +1,19 @@
 # WSO2 API Manager 4.7.0 (all-in-one: Publisher, Developer Portal, Admin
-# portal, Key Manager and API Gateway), using the same PostgreSQL pod as Odoo.
+# portal, Key Manager and API Gateway). README, step 12.7.
 #
-# - Two databases, wso2am_db (APIs, applications, subscriptions, tokens) and
-#   wso2shared_db (users, registry), owned by a dedicated role "wso2am". The
-#   init containers create them and load WSO2's own schema scripts (taken from
-#   the image) the first time only.
+#   https://apim.uat.example.com/publisher, /devportal, /admin, /carbon
+#   https://api.uat.example.com   API Gateway
+#
+# - Two databases on uat-pgsql-01, wso2am_db and wso2shared_db, owned by the
+#   role "wso2am" (config/postgres/create-roles.sql). The init containers
+#   load WSO2's own schema scripts (taken from the image) the first time only.
 # - PostgreSQL's JDBC driver is not part of the image; an init container
 #   downloads it from Maven Central and checks its SHA-1.
-# - deployment.toml comes from the ConfigMap wso2-apim-config. __PUBLIC_HOST__
-#   in it is replaced with the server's address by scripts/deploy-k8s.sh.
+# - Traefik ends TLS and talks HTTPS to WSO2's self-signed ports.
 #
-# Ports (NodePort):
-#   30943 -> 9443  https://<server-ip>:30943/publisher, /devportal, /admin, /carbon
-#   30243 -> 8243  API Gateway, HTTPS
-#   30280 -> 8280  API Gateway, HTTP
-#
-# Needs about 2 GB of RAM and takes a few minutes to start, longer the first
-# time. Needs the Secret wso2-secret (WSO2_DB_PASSWORD, WSO2_ADMIN_PASSWORD);
-# scripts/deploy-k8s.sh creates it.
+# Needs about 2-3 GB of RAM and takes a few minutes to start, longer the
+# first time. Needs the Secret wso2-secret (WSO2_DB_PASSWORD, WSO2_ADMIN_PASSWORD).
+# After changing deployment.toml: kubectl -n odoo18 rollout restart deployment/wso2-apim
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -26,7 +22,7 @@ metadata:
 data:
   deployment.toml: |
     [server]
-    hostname = "__PUBLIC_HOST__"
+    hostname = "apim.uat.example.com"
     base_path = "${carbon.protocol}://${carbon.host}:${carbon.management.port}"
     server_role = "default"
 
@@ -63,9 +59,9 @@ data:
     alias = "wso2carbon"
     key_password = "wso2carbon"
 
-    # The portals are reached through NodePort 30943, not 9443.
+    # The portals are reached through Traefik on 443, not 9443.
     [transport.https.properties]
-    proxyPort = 30943
+    proxyPort = 443
 
     [apim]
     gateway_type = "Regular"
@@ -83,9 +79,9 @@ data:
     password = "${admin.password}"
     ws_endpoint = "ws://localhost:9099"
     wss_endpoint = "wss://localhost:8099"
-    # Shown to API consumers in the Developer Portal: the NodePorts.
-    http_endpoint = "http://__PUBLIC_HOST__:30280"
-    https_endpoint = "https://__PUBLIC_HOST__:30243"
+    # Shown to API consumers in the Developer Portal.
+    http_endpoint = "http://api.uat.example.com"
+    https_endpoint = "https://api.uat.example.com"
     websub_event_receiver_http_endpoint = "http://localhost:9021"
     websub_event_receiver_https_endpoint = "https://localhost:8021"
 
@@ -93,7 +89,7 @@ data:
     gateway_labels = ["Default"]
 
     [apim.devportal]
-    url = "https://__PUBLIC_HOST__:30943/devportal"
+    url = "https://apim.uat.example.com/devportal"
 
     [[oauth.extensions.token_types]]
     name = "JWT"
@@ -157,48 +153,9 @@ spec:
     metadata:
       labels:
         app: wso2-apim
-      annotations:
-        # Restart when deployment.toml changes (deploy-k8s.sh sets this to its hash).
-        config-hash: "initial"
     spec:
       initContainers:
-        # 1. Role and databases. Safe to re-run.
-        - name: prepare-database
-          image: postgres:16
-          command:
-            - bash
-            - -c
-            - |
-              set -euo pipefail
-              export PGPASSWORD="$POSTGRES_PASSWORD"
-              until pg_isready -h postgres -p 5432 -U "$POSTGRES_USER"; do sleep 2; done
-              psql -h postgres -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -v pw="$WSO2_DB_PASSWORD" <<'SQL'
-              SELECT 'CREATE ROLE wso2am LOGIN'
-                WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'wso2am')\gexec
-              ALTER ROLE wso2am WITH LOGIN PASSWORD :'pw';
-              SELECT 'CREATE DATABASE wso2am_db OWNER wso2am'
-                WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'wso2am_db')\gexec
-              SELECT 'CREATE DATABASE wso2shared_db OWNER wso2am'
-                WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'wso2shared_db')\gexec
-              SQL
-              echo "WSO2 role and databases are ready."
-          env:
-            - name: POSTGRES_USER
-              valueFrom:
-                secretKeyRef:
-                  name: odoo-db-secret
-                  key: POSTGRES_USER
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: odoo-db-secret
-                  key: POSTGRES_PASSWORD
-            - name: WSO2_DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: wso2-secret
-                  key: WSO2_DB_PASSWORD
-        # 2. The schema scripts that ship with this exact WSO2 version.
+        # 1. The schema scripts that ship with this exact WSO2 version.
         - name: copy-dbscripts
           image: wso2/wso2am:4.7.0
           command:
@@ -212,7 +169,7 @@ spec:
           volumeMounts:
             - name: dbscripts
               mountPath: /dbscripts
-        # 3. Load them, only into empty databases: the scripts drop and
+        # 2. Load them, only into empty databases: the scripts drop and
         #    re-create tables, so they must never run twice.
         - name: load-schemas
           image: postgres:16
@@ -246,7 +203,7 @@ spec:
             - name: dbscripts
               mountPath: /dbscripts
               readOnly: true
-        # 4. PostgreSQL JDBC driver, copied into repository/components/lib by
+        # 3. PostgreSQL JDBC driver, copied into repository/components/lib by
         #    the image's entrypoint (everything under wso2-artifact-volume is).
         - name: jdbc-driver
           image: curlimages/curl:8.23.0
@@ -328,20 +285,52 @@ kind: Service
 metadata:
   name: wso2-apim
   namespace: odoo18
+  annotations:
+    # Both ports speak HTTPS (WSO2's self-signed certificate).
+    traefik.ingress.kubernetes.io/service.serversscheme: https
 spec:
-  type: NodePort
   selector:
     app: wso2-apim
   ports:
     - name: https
       port: 9443
       targetPort: https
-      nodePort: 30943
     - name: gateway-https
       port: 8243
       targetPort: gateway-https
-      nodePort: 30243
-    - name: gateway-http
-      port: 8280
-      targetPort: gateway-http
-      nodePort: 30280
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wso2-apim
+  namespace: odoo18
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: ["apim.uat.example.com", "api.uat.example.com"]
+      secretName: wso2-tls
+  rules:
+    - host: apim.uat.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: wso2-apim
+                port:
+                  name: https
+    - host: api.uat.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: wso2-apim
+                port:
+                  name: gateway-https
