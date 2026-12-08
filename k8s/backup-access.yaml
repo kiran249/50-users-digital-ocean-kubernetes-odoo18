@@ -1,5 +1,5 @@
 # Access for the nightly filestore backup on uat-backup-01: it may only find
-# the Odoo pods and run `tar` in them (README, step 15.3).
+# the Odoo pods and run `tar` in them (docs/13-backups.md, step 13.3).
 apiVersion: v1
 kind: ServiceAccount
 metadata:

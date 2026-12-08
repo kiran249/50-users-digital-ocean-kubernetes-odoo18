@@ -1,4 +1,4 @@
-# Copy to /var/lib/rancher/rke2/server/manifests/ on uat-k8s-cp01 (README, step 10).
+# Copy to /var/lib/rancher/rke2/server/manifests/ on every control plane (docs/08-kubernetes.md, step 8.6).
 # Issues Let's Encrypt certificates for the public host names (HTTP-01
 # challenge through HAProxy :80 -> Traefik). The ClusterIssuers are in
 # k8s/cluster-issuers.yaml.

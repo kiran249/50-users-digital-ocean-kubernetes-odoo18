@@ -1,4 +1,4 @@
-# Copy to /var/lib/rancher/rke2/server/manifests/ on uat-k8s-cp01 (README, step 10).
+# Copy to /var/lib/rancher/rke2/server/manifests/ on every control plane (docs/08-kubernetes.md, step 8.6).
 # RKE2's Helm controller installs it.
 #
 # Traefik serves every public host name. HAProxy on uat-lb-01 sends

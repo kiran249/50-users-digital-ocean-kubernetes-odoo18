@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Base setup run once on EVERY droplet (README, step 4.4).
+# Base setup run once on EVERY droplet (docs/03-prepare-servers.md, step 3.4).
 #   sudo HOSTNAME_SET=uat-k8s-cp01 ./base-setup.sh
 # Does: hostname, time zone, updates, basic tools, node-exporter on the
 # private address (for Prometheus), the internal CA (if present next to
@@ -36,7 +36,7 @@ systemctl restart systemd-journald
 
 echo "==> node-exporter on the private address only"
 private_ip="$(getent hosts "${HOSTNAME_SET}" | awk '{print $1; exit}')"
-[[ -n "${private_ip}" ]] || { echo "Add the uat block to /etc/hosts first (README 4.3)."; exit 1; }
+[[ -n "${private_ip}" && "${private_ip}" != 127.* ]] || { echo "${HOSTNAME_SET} must resolve to its private IP: do docs/03-prepare-servers.md step 3.3 first."; exit 1; }
 printf 'ARGS="--web.listen-address=%s:9100 --collector.systemd --collector.textfile.directory=/var/lib/prometheus/node-exporter"\n' "${private_ip}" \
     > /etc/default/prometheus-node-exporter
 mkdir -p /var/lib/prometheus/node-exporter

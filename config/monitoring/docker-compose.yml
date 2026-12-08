@@ -1,4 +1,4 @@
-# Monitoring on uat-monitor-01 (README, step 14). Run from /srv/monitoring:
+# Monitoring on uat-monitor-01 (docs/12-monitoring.md). Run from /srv/monitoring:
 #   docker compose up -d
 # host networking: the containers use the droplet's /etc/hosts (*.uat.internal)
 # and are reachable only on the private network (cloud firewall).

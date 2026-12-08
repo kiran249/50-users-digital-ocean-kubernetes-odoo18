@@ -4,7 +4,7 @@
 source "$(dirname "$0")/lib.sh"
 
 for tool in git docker kubectl python3 psql pg_dump pg_restore pg_isready; do
-    command -v "${tool}" >/dev/null 2>&1 || die "${tool} is not installed on this agent (README, step 13)."
+    command -v "${tool}" >/dev/null 2>&1 || die "${tool} is not installed on this agent (docs/10-jenkins.md, step 10.1)."
 done
 
 git --version

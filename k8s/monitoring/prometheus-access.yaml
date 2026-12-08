@@ -1,6 +1,6 @@
 # Read-only access for Prometheus on uat-monitor-01 (outside the cluster)
 # through the API server: node and container metrics (cAdvisor, via the node
-# proxy) and kube-state-metrics (via the service proxy). README, step 14.2.
+# proxy) and kube-state-metrics (via the service proxy). docs/12-monitoring.md, step 12.2.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

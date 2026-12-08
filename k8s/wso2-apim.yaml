@@ -1,5 +1,5 @@
 # WSO2 API Manager 4.7.0 (all-in-one: Publisher, Developer Portal, Admin
-# portal, Key Manager and API Gateway). README, step 12.7.
+# portal, Key Manager and API Gateway). docs/optional/wso2.md.
 #
 #   https://apim.uat.example.com/publisher, /devportal, /admin, /carbon
 #   https://api.uat.example.com   API Gateway

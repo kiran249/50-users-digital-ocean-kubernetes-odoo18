@@ -1,7 +1,7 @@
 # PostgreSQL runs on its own droplet (uat-pgsql-01), outside the cluster.
 # This Service keeps the in-cluster name "postgres" pointing at it, so Odoo,
 # Metabase, Keycloak and WSO2 connect to postgres:5432.
-# Replace 10.110.0.9 with uat-pgsql-01's private IP (README, step 12.1).
+# Replace 10.110.0.9 with uat-pgsql-01's private IP (docs/09-odoo.md, step 9.1).
 apiVersion: v1
 kind: Service
 metadata:

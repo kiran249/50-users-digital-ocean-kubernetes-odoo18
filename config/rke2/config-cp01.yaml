@@ -1,5 +1,5 @@
 # /etc/rancher/rke2/config.yaml on uat-k8s-cp01, the FIRST control plane
-# (README, step 9.2). Replace <RKE2_TOKEN> and <PRIVATE_IP>.
+# (docs/08-kubernetes.md, step 8.2). Replace <RKE2_TOKEN> and <PRIVATE_IP>.
 token: <RKE2_TOKEN>
 node-ip: <PRIVATE_IP>
 advertise-address: <PRIVATE_IP>
