@@ -77,7 +77,8 @@ install -d -m 0755 "${DATA_ROOT}/filestore"   # ownership is set by the Odoo pod
 
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active'; then
     log "Opening firewall ports 8080 (Jenkins), 30080 (Odoo), 30300 (Metabase), 30030 (Grafana),"
-    log "  30180 (Keycloak), 30943 (WSO2 portals), 30243 and 30280 (WSO2 API gateway)"
+    log "  30180 (Keycloak), 30943 (WSO2 portals), 30243 and 30280 (WSO2 API gateway),"
+    log "  30432 (read-only PostgreSQL replica)"
     ufw allow 8080/tcp
     ufw allow 30080/tcp
     ufw allow 30300/tcp
@@ -86,6 +87,7 @@ if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active'; then
     ufw allow 30943/tcp
     ufw allow 30243/tcp
     ufw allow 30280/tcp
+    ufw allow 30432/tcp
 fi
 
 log "Done"

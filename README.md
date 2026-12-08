@@ -43,7 +43,7 @@ cd odoo18-custom-addons && sudo ./scripts/setup-ubuntu-server.sh
 
 This installs Docker Engine, k3s (which provides `kubectl`), Jenkins LTS with
 Java 21, adds the `jenkins` user to the `docker` group, creates
-`/var/lib/odoo18/{postgres,filestore}` and opens ports 8080, 30080, 30300, 30030, 30180, 30943, 30243 and 30280 if `ufw`
+`/var/lib/odoo18/{postgres,filestore}` and opens ports 8080, 30080, 30300, 30030, 30180, 30943, 30243, 30280 and 30432 if `ufw`
 is active. Skip a part with `INSTALL_DOCKER=0`, `INSTALL_K3S=0` or
 `INSTALL_JENKINS=0` (for example if you already have a cluster).
 
@@ -137,6 +137,7 @@ sudo KUBECONFIG=/etc/rancher/k3s/k3s.yaml RESTORE_DIR=/path/to/folder DOCKER_IMA
 |---------------|------|---------|
 | `postgres` | Primary: read/write | Odoo, the module Job, Metabase's own database, backups and restore |
 | `postgres-replica` | Hot standby: read-only, streams every change from the primary | Reports and ad-hoc queries (Metabase data source) |
+| `postgres-replica-external` | NodePort 30432 to the replica | Tools outside the cluster, user `reader` |
 
 How it is set up:
 
@@ -192,6 +193,52 @@ Things to know:
 - Backups and RESTORE work on the primary only. A restore's database drop and
   re-create replicates to the replica automatically.
 - To skip the replica, run `scripts/deploy-k8s.sh` with `DEPLOY_REPLICA=0`.
+
+### Read-only access to the replica (user `reader`)
+
+Use the replica for reports, exports and BI tools, so heavy queries never slow
+Odoo down:
+
+| Setting | Value |
+|---------|-------|
+| Host | `<server-ip>` (from the LAN), or `postgres-replica` (from pods) |
+| Port | `30432` (from the LAN), or `5432` (from pods) |
+| Database | `test-db` |
+| User | `reader` |
+| Password | see below |
+
+```bash
+kubectl -n odoo18 get secret postgres-reader-secret -o jsonpath='{.data.READER_PASSWORD}' | base64 -d; echo
+```
+
+Test from any machine on the LAN with `psql` installed:
+
+```bash
+psql "host=<server-ip> port=30432 dbname=test-db user=reader" -c "SELECT count(*) FROM res_partner"
+```
+
+- `reader` can `SELECT` every table of `test-db`, including tables created
+  later by module installs. It cannot write anywhere: the replica is read-only,
+  and the role's sessions are read-only on the primary too.
+- `ci/grant-reader.sh` creates the role on the primary (the replica copies it)
+  and applies the grants. `scripts/deploy-k8s.sh` runs it, and so does the
+  pipeline's last stage **Read-only Replica Access** after every build,
+  because a RESTORE re-creates the database and loses its grants. The stage
+  also prints the replication status and warns if the replica is not
+  streaming.
+- From outside the cluster, only `reader` may log in to the replica
+  (`pg_hba_replica.conf` in `k8s/postgres-config.yaml`). Other roles, Odoo's
+  included, are accepted only from pods (the k3s pod network
+  `10.42.0.0/16`). The primary is not reachable from outside at all.
+- Your own password: create the Secret before deploying, or change it later
+  and run the script again:
+  ```bash
+  kubectl -n odoo18 create secret generic postgres-reader-secret --from-literal=READER_PASSWORD='at-least-12-chars' --dry-run=client -o yaml | kubectl apply -f -
+  ```
+  ```bash
+  sudo K8S_NAMESPACE=odoo18 DB_NAME=test-db KUBECONFIG=/etc/rancher/k3s/k3s.yaml ./ci/grant-reader.sh
+  ```
+  It may use letters, digits and `. _ ~ -` only.
 
 ## Metabase
 

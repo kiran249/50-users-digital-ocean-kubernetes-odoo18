@@ -7,6 +7,9 @@
 #   in pg_stat_replication on the primary as application_name "pg_replica1".
 # - Read-only. Odoo keeps using the primary; use this for reports (Metabase
 #   data source) and ad-hoc queries. There is no automatic failover.
+# - Reachable from the LAN on NodePort 30432 for the read-only role "reader"
+#   (ci/grant-reader.sh); other roles only from inside the cluster
+#   (pg_hba_replica.conf in k8s/postgres-config.yaml).
 #
 # Needs the Secret "postgres-replication-secret" (REPL_PASSWORD);
 # scripts/deploy-k8s.sh creates it with a random value.
@@ -153,7 +156,7 @@ spec:
               mountPath: /var/lib/postgresql/data
             - name: postgres-config
               mountPath: /etc/postgresql/pg_hba.conf
-              subPath: pg_hba.conf
+              subPath: pg_hba_replica.conf
           readinessProbe:
             exec:
               command: ["pg_isready", "-h", "127.0.0.1", "-p", "5432"]
@@ -179,3 +182,23 @@ spec:
     - port: 5432
       targetPort: 5432
   type: ClusterIP
+---
+# For tools outside the cluster (DBeaver, Power BI, Excel, psql):
+#   host <server-ip>, port 30432, database test-db, user reader.
+# externalTrafficPolicy Local keeps the client's own address, so pg_hba can
+# tell LAN clients from pods.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-replica-external
+  namespace: odoo18
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app: postgres-replica
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      nodePort: 30432

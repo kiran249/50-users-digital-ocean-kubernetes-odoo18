@@ -16,3 +16,15 @@ data:
     # Everything over the network needs a password, including replication.
     host    all          all   all            scram-sha-256
     host    replication  all   all            scram-sha-256
+  # The replica is also reachable from the LAN (NodePort 30432, Service
+  # postgres-replica-external, which keeps the client's address). From outside
+  # the cluster only the read-only role "reader" may log in; pods (k3s pod
+  # network 10.42.0.0/16: Metabase, the exporter) may use any role.
+  pg_hba_replica.conf: |
+    # TYPE  DATABASE     USER    ADDRESS        METHOD
+    local   all          all                    trust
+    host    all          all     127.0.0.1/32   trust
+    host    all          all     ::1/128        trust
+    host    all          reader  all            scram-sha-256
+    host    all          all     10.42.0.0/16   scram-sha-256
+    host    all          all     all            reject

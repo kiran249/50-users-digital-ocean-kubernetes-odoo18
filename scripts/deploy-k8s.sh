@@ -8,7 +8,8 @@
 # Metabase is deployed too (set DEPLOY_METABASE=0 to skip); its Secret gets
 # random values unless METABASE_DB_PASSWORD is given.
 # A read-only streaming replica of PostgreSQL is deployed too (set
-# DEPLOY_REPLICA=0 to skip); its replication password is random.
+# DEPLOY_REPLICA=0 to skip); its replication password is random. It also gets
+# a read-only login "reader" (random password, NodePort 30432).
 # Monitoring (Prometheus, Grafana, exporters) is deployed too (set
 # DEPLOY_MONITORING=0 to skip); Grafana's admin password is random.
 # Keycloak (single sign-on for Odoo, Grafana and WSO2) is deployed too (set
@@ -113,10 +114,16 @@ if [[ "${DEPLOY_REPLICA:-1}" == "1" ]]; then
         kubectl create secret generic postgres-replication-secret -n "${NS}" \
             --from-literal=REPL_PASSWORD="$(openssl rand -hex 24)"
     fi
+    if ! kubectl get secret postgres-reader-secret -n "${NS}" >/dev/null 2>&1; then
+        kubectl create secret generic postgres-reader-secret -n "${NS}" \
+            --from-literal=READER_PASSWORD="${READER_PASSWORD:-$(openssl rand -hex 16)}"
+    fi
     kubectl apply -f k8s/postgres-replica-pv.yaml
     kubectl apply -f k8s/postgres-replica.yaml
     # The first start copies the whole primary; allow time for that.
     kubectl rollout status deployment/postgres-replica -n "${NS}" --timeout=1800s
+    # Read-only role "reader" for the replica (NodePort 30432).
+    K8S_NAMESPACE="${NS}" DB_NAME="${DB_NAME:-test-db}" ./ci/grant-reader.sh
 fi
 
 if [[ "${DEPLOY_METABASE:-1}" == "1" ]]; then
@@ -244,6 +251,10 @@ fi
 
 kubectl get pods,svc,pvc -n "${NS}"
 log "Odoo is available at ${ODOO_PUBLIC_URL}"
+if [[ "${DEPLOY_REPLICA:-1}" == "1" ]]; then
+    log "Read-only replica: host ${PUBLIC_HOST}, port 30432, database ${DB_NAME:-test-db}, user reader, password:"
+    log "  kubectl -n ${NS} get secret postgres-reader-secret -o jsonpath='{.data.READER_PASSWORD}' | base64 -d"
+fi
 [[ "${DEPLOY_METABASE:-1}" == "1" ]] && log "Metabase is available at http://${PUBLIC_HOST}:30300"
 if [[ "${DEPLOY_MONITORING}" == "1" ]]; then
     log "Grafana is available at ${GRAFANA_PUBLIC_URL} (user admin; password:"

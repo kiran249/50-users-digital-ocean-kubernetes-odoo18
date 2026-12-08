@@ -285,6 +285,21 @@ pipeline {
                 }
             }
         }
+
+        // Runs after every action: a RESTORE re-creates the database, which
+        // drops the read-only grants.
+        stage('Read-only Replica Access') {
+            steps {
+                withCredentials([
+                    file(
+                        credentialsId: 'kubeconfig-odoo',
+                        variable: 'KUBECONFIG'
+                    )
+                ]) {
+                    sh 'chmod +x ci/grant-reader.sh && ./ci/grant-reader.sh'
+                }
+            }
+        }
     }
 
     post {
