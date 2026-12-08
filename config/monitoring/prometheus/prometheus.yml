@@ -1,4 +1,4 @@
-# Prometheus on uat-monitor-01 (README, step 14).
+# Prometheus on uat-monitor-01 (docs/12-monitoring.md).
 global:
   scrape_interval: 30s
   evaluation_interval: 30s
@@ -45,7 +45,7 @@ scrape_configs:
         labels: {instance: uat-harbor-01}
 
   # Kubernetes, through the API server behind the load balancer. The token
-  # and CA come from the prometheus-external ServiceAccount (README 14.2).
+  # and CA come from the prometheus-external ServiceAccount (docs/12-monitoring.md, step 12.2).
   - job_name: cadvisor
     scheme: https
     tls_config:

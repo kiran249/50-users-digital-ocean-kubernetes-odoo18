@@ -1,5 +1,5 @@
 # Odoo 18: 2 pods (one per worker droplet), sharing one filestore volume.
-# README, step 12.4.
+# docs/09-odoo.md.
 #
 # - The image is set by the Jenkins pipeline (kubectl set image); the image
 #   below is only used for the very first start.

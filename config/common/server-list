@@ -1,0 +1,13 @@
+uat-vpn-01
+uat-lb-01
+uat-k8s-cp01
+uat-k8s-cp02
+uat-k8s-cp03
+uat-k8s-wk01
+uat-k8s-wk02
+uat-pgsql-01
+uat-rancher-01
+uat-jenkins-01
+uat-harbor-01
+uat-monitor-01
+uat-backup-01

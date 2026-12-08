@@ -1,4 +1,4 @@
-# Certificate issuers for the public host names (README, step 12.2).
+# Certificate issuers for the public host names (docs/09-odoo.md).
 # Replace admin@example.com with an address that should receive Let's
 # Encrypt expiry notices. The Ingresses use letsencrypt-prod; while testing,
 # switch them to letsencrypt-staging to avoid Let's Encrypt rate limits, or
@@ -34,7 +34,7 @@ spec:
             ingressClassName: traefik
 ---
 # Certificates from the environment's own CA (Secret uat-ca in cert-manager,
-# created in README step 12.2). Browsers trust them only after importing uat-ca.crt.
+# created from the VPN droplet's /root/pki, docs/04-vpn.md). Browsers trust them only after importing uat-ca.crt.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:

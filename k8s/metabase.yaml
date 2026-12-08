@@ -1,4 +1,4 @@
-# Metabase (reports), at https://bi.uat.example.com. README, step 12.5.
+# Metabase (reports), at https://bi.uat.example.com. docs/optional/metabase.md.
 #
 # - Metabase keeps its own settings, questions and dashboards in the database
 #   "metabase" on uat-pgsql-01 (role "metabase", created by

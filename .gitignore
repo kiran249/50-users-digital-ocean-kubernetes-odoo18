@@ -5,3 +5,5 @@ backups/
 odoo-module-job-generated.yaml
 *.kubeconfig
 .env
+my-passwords.txt
+my-servers.txt

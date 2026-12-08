@@ -1,4 +1,4 @@
-# Alertmanager on uat-monitor-01 (README, step 14.4).
+# Alertmanager on uat-monitor-01 (docs/12-monitoring.md, step 12.4).
 # By default alerts are only shown in Grafana (Alerting) and at
 # http://grafana.uat.internal:9093. To send e-mail, fill in "smtp_*" and
 # change the route's receiver to "email" (see the commented example).

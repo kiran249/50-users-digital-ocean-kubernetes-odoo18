@@ -1,4 +1,4 @@
--- Roles and databases for the UAT stack (README, step 7.3). Run as postgres:
+-- Roles and databases for the UAT stack (docs/06-database.md, step 6.3). Run as postgres:
 --   sudo -u postgres psql -v ON_ERROR_STOP=1 \
 --     -v odoo_pw='...' -v metabase_pw='...' -v keycloak_pw='...' \
 --     -v wso2_pw='...' -v monitoring_pw='...' -v backup_pw='...' \

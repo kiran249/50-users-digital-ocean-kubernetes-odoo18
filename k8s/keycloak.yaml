@@ -1,5 +1,5 @@
 # Keycloak (single sign-on for Odoo, Grafana and WSO2 API Manager), at
-# https://sso.uat.example.com. README, step 12.6.
+# https://sso.uat.example.com. docs/optional/keycloak.md.
 #
 # - Data in the database "keycloak" on uat-pgsql-01 (role "keycloak").
 # - The realm "odoo" is imported from the ConfigMap keycloak-realm on the

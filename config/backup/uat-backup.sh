@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Nightly backups on uat-backup-01 (README, step 15). Installed as
+# Nightly backups on uat-backup-01 (docs/13-backups.md). Installed as
 # /usr/local/sbin/uat-backup and run by cron:
 #
 #   uat-backup postgres    pg_dump of every database + roles (no passwords)

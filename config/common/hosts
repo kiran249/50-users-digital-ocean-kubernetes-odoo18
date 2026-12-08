@@ -1,7 +1,7 @@
 # ---- BEGIN uat droplets ---------------------------------------------------
 # Private (VPC) addresses of every droplet. Replace the 10.110.0.x values with
 # the "Private IP" of each droplet from the DigitalOcean control panel, then
-# append this block to /etc/hosts on EVERY droplet (README, step 4.3).
+# append this block to /etc/hosts on EVERY droplet (docs/03-prepare-servers.md, step 3.3).
 # All config files in this repository use these names, never addresses.
 10.110.0.2   uat-vpn-01      uat-vpn-01.uat.internal      vpn.uat.internal
 10.110.0.3   uat-lb-01       uat-lb-01.uat.internal       k8s-api.uat.internal

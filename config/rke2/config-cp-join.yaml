@@ -1,5 +1,5 @@
 # /etc/rancher/rke2/config.yaml on uat-k8s-cp02 and uat-k8s-cp03
-# (README, step 9.3). Same as cp01 plus "server:". Replace <RKE2_TOKEN> and
+# (docs/08-kubernetes.md, step 8.3). Same as cp01 plus "server:". Replace <RKE2_TOKEN> and
 # <PRIVATE_IP> (this droplet's own private IP).
 server: https://k8s-api.uat.internal:9345
 token: <RKE2_TOKEN>
