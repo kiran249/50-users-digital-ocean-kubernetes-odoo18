@@ -1,0 +1,11 @@
+# /etc/rancher/rke2/registries.yaml on EVERY Kubernetes node (README, step 9.5).
+# Lets containerd pull from Harbor with the internal CA and a read-only
+# Harbor user, so no imagePullSecret is needed in the cluster.
+# Replace <HARBOR_PULL_PASSWORD>. Restart rke2-server / rke2-agent afterwards.
+configs:
+  "harbor.uat.internal":
+    auth:
+      username: k8s-pull
+      password: <HARBOR_PULL_PASSWORD>
+    tls:
+      ca_file: /usr/local/share/ca-certificates/uat-ca.crt

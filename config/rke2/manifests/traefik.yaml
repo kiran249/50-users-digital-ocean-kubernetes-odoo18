@@ -1,0 +1,58 @@
+# Copy to /var/lib/rancher/rke2/server/manifests/ on uat-k8s-cp01 (README, step 10).
+# RKE2's Helm controller installs it.
+#
+# Traefik serves every public host name. HAProxy on uat-lb-01 sends
+#   :80  -> NodePort 30080 on both workers
+#   :443 -> NodePort 30443 on both workers (TLS passthrough; certificates are
+#           managed by cert-manager and served by Traefik)
+# with the PROXY protocol, so the real client address reaches Odoo.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  repo: https://traefik.github.io/charts
+  chart: traefik
+  version: "39.0.9"
+  targetNamespace: traefik
+  createNamespace: true
+  valuesContent: |-
+    deployment:
+      kind: DaemonSet          # one per worker
+    ingressClass:
+      enabled: true
+      isDefaultClass: true
+      name: traefik
+    providers:
+      kubernetesIngress:
+        enabled: true
+      kubernetesCRD:
+        enabled: true
+    service:
+      type: NodePort
+    ports:
+      web:
+        nodePort: 30080
+      websecure:
+        nodePort: 30443
+    additionalArguments:
+      # Only the VPC (HAProxy, and kube-proxy forwarding between nodes) and
+      # pod network may send PROXY headers / X-Forwarded-* headers.
+      - "--entryPoints.web.proxyProtocol.trustedIPs=10.110.0.0/20,10.42.0.0/16"
+      - "--entryPoints.websecure.proxyProtocol.trustedIPs=10.110.0.0/20,10.42.0.0/16"
+      - "--entryPoints.web.forwardedHeaders.trustedIPs=10.110.0.0/20,10.42.0.0/16"
+      - "--entryPoints.websecure.forwardedHeaders.trustedIPs=10.110.0.0/20,10.42.0.0/16"
+      # Long-lived Odoo websockets and large uploads.
+      - "--entryPoints.websecure.transport.respondingTimeouts.readTimeout=0"
+      # WSO2 serves HTTPS with its own self-signed certificate.
+      - "--serversTransport.insecureSkipVerify=true"
+    logs:
+      access:
+        enabled: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 512Mi

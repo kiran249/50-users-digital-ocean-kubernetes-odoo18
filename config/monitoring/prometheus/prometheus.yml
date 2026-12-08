@@ -1,0 +1,123 @@
+# Prometheus on uat-monitor-01 (README, step 14).
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+  external_labels:
+    environment: uat
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["localhost:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Every droplet: CPU, memory, disks, network, systemd units, backup age.
+  - job_name: node
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/nodes.yml]
+    relabel_configs:
+      - source_labels: [host]
+        target_label: instance
+
+  # PostgreSQL on uat-pgsql-01 (prometheus-postgres-exporter).
+  - job_name: postgres
+    static_configs:
+      - targets: ["db.uat.internal:9187"]
+        labels: {role: primary, instance: uat-pgsql-01}
+
+  # HAProxy's built-in exporter on uat-lb-01.
+  - job_name: haproxy
+    static_configs:
+      - targets: ["uat-lb-01.uat.internal:8404"]
+        labels: {instance: uat-lb-01}
+
+  # Harbor's metrics (metric.enabled in harbor.yml).
+  - job_name: harbor
+    static_configs:
+      - targets: ["harbor.uat.internal:9090"]
+        labels: {instance: uat-harbor-01}
+
+  # Kubernetes, through the API server behind the load balancer. The token
+  # and CA come from the prometheus-external ServiceAccount (README 14.2).
+  - job_name: cadvisor
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/k8s/ca.crt
+    authorization:
+      credentials_file: /etc/prometheus/k8s/token
+    kubernetes_sd_configs:
+      - role: node
+        api_server: https://k8s-api.uat.internal:6443
+        tls_config:
+          ca_file: /etc/prometheus/k8s/ca.crt
+        authorization:
+          credentials_file: /etc/prometheus/k8s/token
+    relabel_configs:
+      - target_label: __address__
+        replacement: k8s-api.uat.internal:6443
+      - source_labels: [__meta_kubernetes_node_name]
+        target_label: __metrics_path__
+        replacement: /api/v1/nodes/${1}/proxy/metrics/cadvisor
+      - source_labels: [__meta_kubernetes_node_name]
+        target_label: node
+
+  - job_name: kube-state-metrics
+    scheme: https
+    metrics_path: /api/v1/namespaces/monitoring/services/kube-state-metrics:8080/proxy/metrics
+    tls_config:
+      ca_file: /etc/prometheus/k8s/ca.crt
+    authorization:
+      credentials_file: /etc/prometheus/k8s/token
+    static_configs:
+      - targets: ["k8s-api.uat.internal:6443"]
+
+  # Is each service answering, and when do its certificates expire?
+  - job_name: http-health
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["https://odoo.uat.example.com/web/health"]
+        labels: {service: odoo}
+      - targets: ["https://bi.uat.example.com/api/health"]
+        labels: {service: metabase}
+      - targets: ["https://sso.uat.example.com/realms/odoo/.well-known/openid-configuration"]
+        labels: {service: keycloak}
+      - targets: ["https://apim.uat.example.com/devportal"]
+        labels: {service: wso2}
+      - targets: ["https://harbor.uat.internal/api/v2.0/ping"]
+        labels: {service: harbor}
+      - targets: ["http://jenkins.uat.internal:8080/login"]
+        labels: {service: jenkins}
+      - targets: ["http://localhost:3000/api/health"]
+        labels: {service: grafana}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115
+
+  # Rancher uses its own self-signed certificate.
+  - job_name: http-health-selfsigned
+    metrics_path: /probe
+    params:
+      module: [http_2xx_insecure]
+    static_configs:
+      - targets: ["https://rancher.uat.internal/healthz"]
+        labels: {service: rancher}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115

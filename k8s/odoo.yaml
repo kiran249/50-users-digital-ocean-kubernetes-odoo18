@@ -1,10 +1,37 @@
+# Odoo 18: 2 pods (one per worker droplet), sharing one filestore volume.
+# README, step 12.4.
+#
+# - The image is set by the Jenkins pipeline (kubectl set image); the image
+#   below is only used for the very first start.
+# - Sessions and attachments are in /var/lib/odoo, a Longhorn ReadWriteMany
+#   volume shared by both pods, so a user can land on either pod.
+# - Port 8069 serves the web client, 8072 the /websocket (bus) of the
+#   multi-worker server.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: odoo-pvc
+  namespace: odoo18
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 50Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: odoo
   namespace: odoo18
 spec:
-  replicas: 1
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: odoo
@@ -13,14 +40,27 @@ spec:
       labels:
         app: odoo
     spec:
+      # Spread the pods over both workers (preferred, so a rolling update can
+      # still start a third pod).
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: odoo
+      terminationGracePeriodSeconds: 60
       initContainers:
-        # hostPath volumes are created root-owned. Run the Odoo image as root
-        # and chown by name, so the owner always matches the image's odoo user.
+        # A new volume is root-owned. Run the Odoo image as root and chown the
+        # top folder by name, so the owner always matches the image's odoo
+        # user (not recursive: Odoo creates everything below it itself).
         - name: fix-filestore-permissions
           image: odoo:18.0
           securityContext:
             runAsUser: 0
-          command: ["chown", "-R", "odoo:odoo", "/var/lib/odoo"]
+          command: ["chown", "odoo:odoo", "/var/lib/odoo"]
           volumeMounts:
             - name: odoo-storage
               mountPath: /var/lib/odoo
@@ -29,9 +69,12 @@ spec:
           image: odoo:18.0
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8069
+            - name: http
+              containerPort: 8069
+            - name: websocket
+              containerPort: 8072
           envFrom:
-            # Keycloak URLs for the tbip_keycloak_sso module (optional).
+            # Keycloak URLs for the tbip_keycloak_sso module.
             - configMapRef:
                 name: sso-config
                 optional: true
@@ -50,32 +93,39 @@ spec:
                 secretKeyRef:
                   name: odoo-db-secret
                   key: POSTGRES_PASSWORD
+          resources:
+            requests:
+              cpu: "1"
+              memory: 3Gi
+            limits:
+              memory: 8Gi
           volumeMounts:
             - name: odoo-storage
               mountPath: /var/lib/odoo
             - name: odoo-config
               mountPath: /etc/odoo/odoo.conf
               subPath: odoo.conf
+              readOnly: true
           # /web/health answers without touching the database, so a slow
           # registry load (first request, busy node) does not get Odoo killed.
           startupProbe:
             httpGet:
               path: /web/health
-              port: 8069
+              port: http
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 30
           readinessProbe:
             httpGet:
-              path: /web/login
-              port: 8069
+              path: /web/health
+              port: http
             periodSeconds: 15
-            timeoutSeconds: 20
+            timeoutSeconds: 10
             failureThreshold: 4
           livenessProbe:
             httpGet:
               path: /web/health
-              port: 8069
+              port: http
             periodSeconds: 30
             timeoutSeconds: 10
             failureThreshold: 5
@@ -84,5 +134,60 @@ spec:
           persistentVolumeClaim:
             claimName: odoo-pvc
         - name: odoo-config
-          configMap:
-            name: odoo-config
+          secret:
+            secretName: odoo-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: odoo-service
+  namespace: odoo18
+  annotations:
+    # Keep each browser on the same pod (cheaper caches, stable websocket).
+    traefik.ingress.kubernetes.io/service.sticky.cookie: "true"
+    traefik.ingress.kubernetes.io/service.sticky.cookie.name: odoo_route
+    traefik.ingress.kubernetes.io/service.sticky.cookie.secure: "true"
+    traefik.ingress.kubernetes.io/service.sticky.cookie.httponly: "true"
+spec:
+  selector:
+    app: odoo
+  ports:
+    - name: http
+      port: 8069
+      targetPort: http
+    - name: websocket
+      port: 8072
+      targetPort: websocket
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: odoo
+  namespace: odoo18
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: ["odoo.uat.example.com"]
+      secretName: odoo-tls
+  rules:
+    - host: odoo.uat.example.com
+      http:
+        paths:
+          - path: /websocket
+            pathType: Prefix
+            backend:
+              service:
+                name: odoo-service
+                port:
+                  name: websocket
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: odoo-service
+                port:
+                  name: http

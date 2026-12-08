@@ -1,0 +1,28 @@
+# node-exporter on every droplet (installed by config/common/base-setup.sh).
+# If you run only one control plane, delete cp02 and cp03.
+- targets: ["uat-vpn-01.uat.internal:9100"]
+  labels: {host: uat-vpn-01, role: vpn}
+- targets: ["uat-lb-01.uat.internal:9100"]
+  labels: {host: uat-lb-01, role: lb}
+- targets: ["uat-k8s-cp01.uat.internal:9100"]
+  labels: {host: uat-k8s-cp01, role: k8s-control-plane}
+- targets: ["uat-k8s-cp02.uat.internal:9100"]
+  labels: {host: uat-k8s-cp02, role: k8s-control-plane}
+- targets: ["uat-k8s-cp03.uat.internal:9100"]
+  labels: {host: uat-k8s-cp03, role: k8s-control-plane}
+- targets: ["uat-k8s-wk01.uat.internal:9100"]
+  labels: {host: uat-k8s-wk01, role: k8s-worker}
+- targets: ["uat-k8s-wk02.uat.internal:9100"]
+  labels: {host: uat-k8s-wk02, role: k8s-worker}
+- targets: ["uat-pgsql-01.uat.internal:9100"]
+  labels: {host: uat-pgsql-01, role: postgres}
+- targets: ["uat-rancher-01.uat.internal:9100"]
+  labels: {host: uat-rancher-01, role: rancher}
+- targets: ["uat-jenkins-01.uat.internal:9100"]
+  labels: {host: uat-jenkins-01, role: jenkins}
+- targets: ["uat-harbor-01.uat.internal:9100"]
+  labels: {host: uat-harbor-01, role: harbor}
+- targets: ["uat-monitor-01.uat.internal:9100"]
+  labels: {host: uat-monitor-01, role: monitoring}
+- targets: ["uat-backup-01.uat.internal:9100"]
+  labels: {host: uat-backup-01, role: backup}

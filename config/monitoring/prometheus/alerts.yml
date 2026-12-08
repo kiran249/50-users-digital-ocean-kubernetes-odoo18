@@ -1,0 +1,128 @@
+groups:
+  - name: services
+    rules:
+      - alert: ServiceDown
+        expr: probe_success == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.service }} is not answering ({{ $labels.instance }})"
+
+      - alert: CertificateExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 14
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "Certificate of {{ $labels.instance }} expires in {{ $value | humanize }} days"
+
+      - alert: HAProxyBackendDown
+        expr: haproxy_backend_active_servers{proxy=~"traefik_https|k8s_api"} < 1
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Load balancer backend {{ $labels.proxy }} has no healthy server"
+
+      - alert: HAProxyServerDown
+        expr: haproxy_server_status{state="DOWN"} == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Load balancer server {{ $labels.proxy }}/{{ $labels.server }} is down"
+
+  - name: postgres
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "PostgreSQL on uat-pgsql-01 is not reachable by its exporter"
+
+      - alert: PostgresTooManyConnections
+        expr: sum(pg_stat_database_numbackends) / max(pg_settings_max_connections) > 0.8
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "PostgreSQL uses {{ $value | humanizePercentage }} of max_connections"
+
+  - name: hosts
+    rules:
+      - alert: HostDown
+        expr: up{job="node"} == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} does not answer (droplet down or node-exporter stopped)"
+
+      - alert: DiskAlmostFull
+        expr: |
+          node_filesystem_avail_bytes{fstype=~"ext4|xfs"}
+            / node_filesystem_size_bytes{fstype=~"ext4|xfs"} < 0.15
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Less than 15% free on {{ $labels.instance }} {{ $labels.mountpoint }}"
+
+      - alert: MemoryAlmostFull
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Less than 10% memory available on {{ $labels.instance }}"
+
+      - alert: HighCpu
+        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 90
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "CPU above 90% for 15 minutes on {{ $labels.instance }}"
+
+      - alert: SystemdUnitFailed
+        expr: node_systemd_unit_state{state="failed"} == 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.name }} has failed on {{ $labels.instance }}"
+
+      - alert: BackupTooOld
+        expr: time() - uat_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 30m
+        labels: {severity: critical}
+        annotations:
+          summary: "Backup '{{ $labels.part }}' has not succeeded for more than 26 hours"
+
+  - name: kubernetes
+    rules:
+      - alert: KubernetesNodeNotReady
+        expr: kube_node_status_condition{condition="Ready", status="true"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Kubernetes node {{ $labels.node }} is not Ready"
+
+      - alert: PodRestarting
+        expr: increase(kube_pod_container_status_restarts_total{namespace=~"odoo18|traefik|longhorn-system|cert-manager|monitoring"}[30m]) > 2
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) restarted more than twice in 30 minutes"
+
+      - alert: PodNotReady
+        expr: sum by (namespace, pod) (kube_pod_status_phase{namespace="odoo18", phase=~"Pending|Unknown|Failed"}) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} is not running"
+
+      - alert: DeploymentReplicasMissing
+        expr: kube_deployment_status_replicas_available{namespace="odoo18"} < kube_deployment_spec_replicas{namespace="odoo18"}
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.deployment }} has fewer pods available than requested"
+
+      - alert: ScrapeTargetDown
+        expr: up{job!="node"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }})"

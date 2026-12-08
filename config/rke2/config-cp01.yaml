@@ -1,0 +1,26 @@
+# /etc/rancher/rke2/config.yaml on uat-k8s-cp01, the FIRST control plane
+# (README, step 9.2). Replace <RKE2_TOKEN> and <PRIVATE_IP>.
+token: <RKE2_TOKEN>
+node-ip: <PRIVATE_IP>
+advertise-address: <PRIVATE_IP>
+# The API is reached through the load balancer; its name must be in the certificate.
+tls-san:
+  - k8s-api.uat.internal
+  - uat-lb-01.uat.internal
+write-kubeconfig-mode: "0600"
+cni: canal
+# Control planes run only Kubernetes itself; apps go to the workers.
+node-taint:
+  - "CriticalAddonsOnly=true:NoExecute"
+# Traefik is installed from config/rke2/manifests instead (NodePorts for HAProxy).
+disable:
+  - rke2-ingress-nginx
+  - rke2-traefik
+# etcd snapshots every 6 hours, 20 kept, copied off the node by uat-backup-01.
+etcd-snapshot-schedule-cron: "0 */6 * * *"
+etcd-snapshot-retention: 20
+kube-apiserver-arg:
+  - "audit-log-path=/var/lib/rancher/rke2/server/logs/audit.log"
+  - "audit-log-maxage=14"
+  - "audit-log-maxbackup=5"
+  - "audit-log-maxsize=100"

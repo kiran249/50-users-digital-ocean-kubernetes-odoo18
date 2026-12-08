@@ -1,14 +1,13 @@
-# Metabase, using the same PostgreSQL pod as Odoo (Service "postgres").
+# Metabase (reports), at https://bi.uat.example.com. README, step 12.5.
 #
-# - Metabase keeps its own settings in a separate database "metabase", owned
-#   by a dedicated role "metabase". Odoo only lists databases its own user
-#   owns, so this database does not appear in Odoo's database selector.
+# - Metabase keeps its own settings, questions and dashboards in the database
+#   "metabase" on uat-pgsql-01 (role "metabase", created by
+#   config/postgres/create-roles.sql).
 # - The "metabase" role is also a member of pg_read_all_data, so the Odoo
-#   database (test-db) can be added in Metabase as a read-only data source:
-#   host "postgres", port 5432, user "metabase", the same password.
+#   database can be added in Metabase as a read-only data source:
+#   host "postgres", port 5432, database odoo-uat, user "metabase".
 #
-# Needs the Secret "metabase-secret" (MB_DB_PASS, MB_ENCRYPTION_SECRET_KEY);
-# scripts/deploy-k8s.sh creates it with random values.
+# Needs the Secret "metabase-secret" (MB_DB_PASS, MB_ENCRYPTION_SECRET_KEY).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,42 +23,6 @@ spec:
       labels:
         app: metabase
     spec:
-      initContainers:
-        # Create (or update) the metabase role and database. Safe to re-run.
-        - name: prepare-database
-          image: postgres:16
-          command:
-            - bash
-            - -c
-            - |
-              set -euo pipefail
-              export PGPASSWORD="$POSTGRES_PASSWORD"
-              until pg_isready -h postgres -p 5432 -U "$POSTGRES_USER"; do sleep 2; done
-              psql -h postgres -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -v pw="$MB_DB_PASS" <<'SQL'
-              SELECT 'CREATE ROLE metabase LOGIN'
-                WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'metabase')\gexec
-              ALTER ROLE metabase WITH LOGIN PASSWORD :'pw';
-              GRANT pg_read_all_data TO metabase;
-              SELECT 'CREATE DATABASE metabase OWNER metabase'
-                WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'metabase')\gexec
-              SQL
-              echo "Metabase role and database are ready."
-          env:
-            - name: POSTGRES_USER
-              valueFrom:
-                secretKeyRef:
-                  name: odoo-db-secret
-                  key: POSTGRES_USER
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: odoo-db-secret
-                  key: POSTGRES_PASSWORD
-            - name: MB_DB_PASS
-              valueFrom:
-                secretKeyRef:
-                  name: metabase-secret
-                  key: MB_DB_PASS
       containers:
         - name: metabase
           image: metabase/metabase:v0.65.8
@@ -89,6 +52,8 @@ spec:
                 secretKeyRef:
                   name: metabase-secret
                   key: MB_ENCRYPTION_SECRET_KEY
+            - name: MB_SITE_URL
+              value: https://bi.uat.example.com
             - name: JAVA_OPTS
               value: "-Xmx1g"
           resources:
@@ -125,12 +90,35 @@ metadata:
   name: metabase
   namespace: odoo18
 spec:
-  type: NodePort
   selector:
     app: metabase
   ports:
     - name: http
       port: 3000
       targetPort: 3000
-      nodePort: 30300
-      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: metabase
+  namespace: odoo18
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: ["bi.uat.example.com"]
+      secretName: metabase-tls
+  rules:
+    - host: bi.uat.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: metabase
+                port:
+                  name: http

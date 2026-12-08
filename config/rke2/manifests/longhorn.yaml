@@ -1,0 +1,25 @@
+# Copy to /var/lib/rancher/rke2/server/manifests/ on uat-k8s-cp01 (README, step 10).
+# Longhorn: replicated storage on the workers' 200 GB volumes
+# (/var/lib/longhorn). Every volume is kept on both workers, and Odoo's
+# filestore is ReadWriteMany so both Odoo pods share it.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: longhorn
+  namespace: kube-system
+spec:
+  repo: https://charts.longhorn.io
+  chart: longhorn
+  version: "1.12.2"
+  targetNamespace: longhorn-system
+  createNamespace: true
+  valuesContent: |-
+    persistence:
+      defaultClass: true
+      defaultClassReplicaCount: 2
+      reclaimPolicy: Retain
+    defaultSettings:
+      defaultDataPath: /var/lib/longhorn
+      defaultReplicaCount: 2
+      storageMinimalAvailablePercentage: 15
+      nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod
