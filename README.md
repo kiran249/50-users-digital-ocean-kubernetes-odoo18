@@ -15,6 +15,7 @@ for reporting. Metabase runs alongside and reads Odoo data from the replica.
 | WSO2 API Manager | `https://<server-ip>:30943/publisher`, `/devportal`, `/admin` |
 | WSO2 API Gateway | `https://<server-ip>:30243`, `http://<server-ip>:30280` |
 | Jenkins | `http://<server-ip>:8080` |
+| Rancher (optional) | `https://rancher.<server-ip>.sslip.io` |
 
 ```
 custom-addons/   Odoo modules (just_todo, tbip_one2many_searchable, dummy_test_module, tbip_metabase_api, tbip_keycloak_sso)
@@ -490,6 +491,48 @@ WSO2 configures external login in its Carbon console:
    Authentication** → `Keycloak`.
 3. Give the Keycloak users a matching role in WSO2 (for example via a role
    claim mapping in the identity provider), or they can log in but not publish.
+
+## Rancher (optional)
+
+Rancher is a web UI for managing Kubernetes clusters: workloads, logs, shells
+into pods, and other clusters later on. It is not installed by
+`deploy-k8s.sh`; install it separately:
+
+```bash
+sudo ./scripts/install-rancher.sh
+```
+
+The script installs Helm (if missing) and cert-manager, then the Rancher chart
+from the `stable` channel into the namespace `cattle-system`, with one replica.
+Rancher is served by k3s's Traefik ingress on port 443 at
+`https://rancher.<server-ip>.sslip.io`. sslip.io is a public DNS service that
+resolves that name to `<server-ip>`, so the browser's computer needs normal
+internet DNS. Use your own name with `RANCHER_HOSTNAME=rancher.example.lan`
+(it must resolve to the server). The certificate is self-signed, so the browser
+warns once.
+
+First login password (Rancher then asks you to set a new one):
+
+```bash
+kubectl get secret -n cattle-system bootstrap-secret -o go-template='{{.data.bootstrapPassword|base64decode}}{{"\n"}}'
+```
+
+The cluster shows up in Rancher as **local**; the Odoo stack is in the
+namespaces `odoo18` and `monitoring`.
+
+**Resources.** Rancher's documented minimum for its node is 4 vCPU and 16 GB
+RAM. It adds about 1.5 to 2 GB of memory use. The script stops when less than
+2.5 GB is available (override with `FORCE=1`). On an 8 GB server, first free
+memory, for example by stopping Metabase:
+`kubectl -n odoo18 scale deploy metabase --replicas=0`.
+
+**Versions.** Rancher 2.16 supports Kubernetes 1.35 to 1.37. Check yours with
+`kubectl version`; Helm refuses to install a chart that does not support it.
+Pin a chart version with `RANCHER_VERSION=2.16.0`.
+
+**Removing it.** Rancher creates many objects (`cattle-*` and `fleet-*`
+namespaces, CRDs, webhooks), and `helm uninstall` does not remove them all.
+Use SUSE's `rancher-cleanup` tool to remove Rancher completely.
 
 ## Notes
 
